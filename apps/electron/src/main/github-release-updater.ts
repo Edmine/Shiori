@@ -16,6 +16,8 @@ import * as path from 'node:path'
 
 export const DEFAULT_GITHUB_RELEASE_REPO = 'Edmine/Shiori'
 
+export type UpdaterFetch = (input: string | URL, init?: RequestInit) => Promise<Response>
+
 export interface GithubReleaseAsset {
   name: string
   browser_download_url: string
@@ -204,7 +206,7 @@ export async function fetchLatestGithubRelease(
   options: {
     repo?: string
     target: AssetSelectionTarget
-    fetchImpl?: typeof fetch
+    fetchImpl?: UpdaterFetch
     signal?: AbortSignal
   },
 ): Promise<ResolvedReleaseUpdate | null> {
@@ -269,7 +271,7 @@ export async function downloadReleaseAsset(options: {
   expectedSize?: number
   expectedSha256?: string
   onProgress?: (percent: number) => void
-  fetchImpl?: typeof fetch
+  fetchImpl?: UpdaterFetch
   signal?: AbortSignal
 }): Promise<string> {
   const fetchFn = options.fetchImpl ?? fetch

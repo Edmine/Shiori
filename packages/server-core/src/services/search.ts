@@ -141,18 +141,35 @@ function extractSnippetFast(rawLine: string, matchText: string, maxLength = 150)
       return content;
     }
 
-    // Content might be an array (Claude format) - extract first text block
-    const textBlockMatch = rawLine.match(/"type"\s*:\s*"text"\s*,\s*"text"\s*:\s*"((?:[^"\\]|\\.)*)"/);
-    if (textBlockMatch) {
-      const text = textBlockMatch[1]
-        .replace(/\\n/g, ' ')
-        .replace(/\\"/g, '"')
-        .replace(/\\\\/g, '\\');
+    // Content might be an array (Claude / Pi format) — parse cleanly and center around matchText
+    try {
+      const parsed = JSON.parse(rawLine) as { content?: unknown; message?: { content?: unknown } };
+      const blocks = Array.isArray(parsed.content)
+        ? parsed.content
+        : Array.isArray(parsed.message?.content)
+          ? parsed.message.content
+          : null;
+      if (blocks) {
+        const lowerMatch = matchText.toLowerCase();
+        const textBlocks = blocks
+          .filter((b): b is { type?: string; text?: string } => Boolean(b && typeof b === 'object'))
+          .map((b) => (typeof b.text === 'string' ? b.text.replace(/\s+/g, ' ').trim() : ''))
+          .filter(Boolean);
 
-      if (text.length > maxLength) {
-        return text.slice(0, maxLength) + '...';
+        const matchingBlock = textBlocks.find((t) => t.toLowerCase().includes(lowerMatch));
+        if (matchingBlock) {
+          const matchPos = matchingBlock.toLowerCase().indexOf(lowerMatch);
+          const halfLength = Math.floor(maxLength / 2);
+          const start = Math.max(0, matchPos - halfLength);
+          const end = Math.min(matchingBlock.length, start + maxLength);
+          let snippet = matchingBlock.slice(start, end);
+          if (start > 0) snippet = '...' + snippet;
+          if (end < matchingBlock.length) snippet = snippet + '...';
+          return snippet;
+        }
       }
-      return text;
+    } catch {
+      // Fall through to regex/rawLine fallback below
     }
 
     // Fallback: extract a window around the match from raw line

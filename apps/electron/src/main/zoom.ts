@@ -51,7 +51,7 @@ export function registerDefaultZoomIpc(appWindows: () => BrowserWindow[]): void 
     const raw = (payload ?? {}) as { name?: unknown; guidance?: unknown }
     const lens = {
       name: typeof raw.name === 'string' ? raw.name.slice(0, 80) : undefined,
-      guidance: typeof raw.guidance === 'string' ? raw.guidance.slice(0, 4000) : undefined,
+      guidance: typeof raw.guidance === 'string' ? raw.guidance.slice(0, 100_000) : undefined,
     }
     setPersistedCustomCreativeLens(lens)
     return getPersistedCustomCreativeLens()

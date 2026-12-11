@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { arch, platform } from 'node:os'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, net, shell } from 'electron'
 import { mainLog, autoUpdateLog } from './logger'
 import {
   getDismissedUpdateVersion,
@@ -27,6 +27,7 @@ import {
   normalizeVersion,
   verifyExistingDownload,
   type ResolvedReleaseUpdate,
+  type UpdaterFetch,
 } from './github-release-updater'
 
 const PLATFORM = platform()
@@ -34,6 +35,9 @@ const ARCH = arch()
 const IS_WINDOWS = PLATFORM === 'win32'
 const IS_MAC = PLATFORM === 'darwin'
 const IS_LINUX = PLATFORM === 'linux'
+
+/** Use Electron's Chromium network stack so OS proxy and in-app Network Proxy settings apply. */
+const updaterFetch: UpdaterFetch = (input, init) => net.fetch(String(input), init)
 
 /**
  * Resolve the actual Shiori desktop app version (`apps/electron/package.json`),
@@ -175,6 +179,7 @@ async function startBackgroundDownload(update: ResolvedReleaseUpdate): Promise<v
         destPath,
         expectedSize: update.asset.size,
         expectedSha256: update.expectedSha256,
+        fetchImpl: updaterFetch,
         onProgress: (percent) => {
           updateInfo = { ...updateInfo, downloadProgress: percent }
           broadcastDownloadProgress(percent)
@@ -246,6 +251,7 @@ export async function checkForUpdates(options: CheckOptions = {}): Promise<Updat
           arch: ARCH,
           isPortable: isWindowsPortableBuild(),
         },
+        fetchImpl: updaterFetch,
       })
 
       if (!latest) {
