@@ -319,6 +319,7 @@ const EXPECTED_CHANNELS: string[] = [
   'shell:openUrl',
   'shell:showInFolder',
   'skills:changed',
+  'skills:create',
   'skills:delete',
   'skills:get',
   'skills:getFiles',

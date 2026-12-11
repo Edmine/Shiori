@@ -124,9 +124,11 @@ describe('createBuiltInConnection', () => {
     expect(conn.createdAt).toBeGreaterThan(0)
   })
 
-  it('sets piAuthProvider for chatgpt-plus', () => {
+  it('uses the OpenAI provider with OAuth for ChatGPT sign-in', () => {
     const conn = createBuiltInConnection('chatgpt-plus')
-    expect(conn.piAuthProvider).toBe('openai-codex')
+    expect(conn.providerType).toBe('pi')
+    expect(conn.authType).toBe('oauth')
+    expect(conn.piAuthProvider).toBe('openai')
   })
 
   it('sets piAuthProvider for github-copilot', () => {
