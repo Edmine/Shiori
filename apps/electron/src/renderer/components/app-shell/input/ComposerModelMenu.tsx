@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertCircle, Check, ChevronDown, Image as ImageIcon } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, Image as ImageIcon, Search } from 'lucide-react'
 import { Spinner, Tooltip, TooltipContent, TooltipTrigger } from '@craft-agent/ui'
 import * as storage from '@/lib/local-storage'
 import { cn } from '@/lib/utils'
@@ -54,6 +54,7 @@ interface ComposerModelMenuProps {
   contextDisplay: ReturnType<typeof getContextDisplay>
   contextLabels: ReturnType<typeof getContextDisplayLabels>
   isCompacting?: boolean
+  isProcessing?: boolean
 }
 
 /** Per-model image-input toggle (pi_compat connections only). */
@@ -94,6 +95,98 @@ function VisionToggle({ visionOn, onToggle }: { visionOn: boolean; onToggle: () 
  * behavior: the four picker modes, vision toggles, thinking level and context footer are the
  * same; only the trigger and menu rows use the toolbar-chip and menu materials.
  */
+const MODEL_SEARCH_THRESHOLD = 8
+
+function SubConnectionModelList({
+  conn,
+  isCurrentConnection,
+  currentModel,
+  disabled,
+  onModelChange,
+  onToggleVision,
+}: {
+  conn: LlmConnectionWithStatus
+  isCurrentConnection: boolean
+  currentModel: string
+  disabled?: boolean
+  onModelChange: (model: string, connection?: string) => void
+  onToggleVision: ToggleModelVision
+}) {
+  const { t } = useTranslation()
+  const [query, setQuery] = React.useState('')
+  const models = conn.models || ANTHROPIC_MODELS
+  const showSearch = models.length > MODEL_SEARCH_THRESHOLD
+  const filtered = React.useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return models
+    return models.filter((model) => {
+      const id = typeof model === 'string' ? model : model.id
+      const name = typeof model === 'string' ? getModelShortName(model) : (model.name ?? model.id)
+      return id.toLowerCase().includes(q) || name.toLowerCase().includes(q)
+    })
+  }, [models, query])
+
+  return (
+    <>
+      {showSearch && (
+        <div
+          className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-subtle bg-popover px-2.5 py-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Search className="size-3 shrink-0 text-tertiary" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            placeholder={t('apiSetup.searchModels', '搜索模型...')}
+            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-tertiary"
+          />
+        </div>
+      )}
+      {filtered.length === 0 ? (
+        <div className="px-3 py-3 text-center text-caption text-tertiary">
+          {t('apiSetup.noMatchingModels', '没有匹配的模型')}
+        </div>
+      ) : (
+        filtered.map((model) => {
+          const modelId = typeof model === 'string' ? model : model.id
+          const modelName = typeof model === 'string'
+            ? stripPiPrefixForDisplay(getModelShortName(model))
+            : (model.name ?? stripPiPrefixForDisplay(model.id))
+          const isSelectedModel = isCurrentConnection && currentModel === modelId
+          const showVisionToggle = isCompatProvider(conn.providerType)
+          const visionOn = showVisionToggle && modelSupportsImages(conn, modelId)
+          return (
+            <StyledDropdownMenuItem
+              key={modelId}
+              disabled={disabled}
+              onSelect={() => {
+                // Single atomic RPC handles cross-connection switching + mid-session handoff cleanly
+                onModelChange(modelId, conn.slug)
+              }}
+              className="flex cursor-pointer items-center justify-between"
+            >
+              <div className={ITEM_NAME}>{modelName}</div>
+              <div className="ml-3 flex shrink-0 items-center gap-1">
+                {showVisionToggle && (
+                  <VisionToggle
+                    visionOn={visionOn}
+                    onToggle={() => onToggleVision(conn.slug, modelId, !visionOn)}
+                  />
+                )}
+                {isSelectedModel && (
+                  <Check className="size-4 text-secondary" />
+                )}
+              </div>
+            </StyledDropdownMenuItem>
+          )
+        })
+      )}
+    </>
+  )
+}
+
 export function ComposerModelMenu({
   open,
   onOpenChange,
@@ -118,9 +211,25 @@ export function ComposerModelMenu({
   contextDisplay,
   contextLabels,
   isCompacting,
+  isProcessing = false,
 }: ComposerModelMenuProps) {
   const { t } = useTranslation()
+  const [flatModelQuery, setFlatModelQuery] = React.useState('')
   const availableThinkingLevels = THINKING_LEVELS
+
+  React.useEffect(() => {
+    if (!open) setFlatModelQuery('')
+  }, [open])
+
+  const filteredAvailableModels = React.useMemo(() => {
+    const q = flatModelQuery.trim().toLowerCase()
+    if (!q) return availableModels
+    return availableModels.filter((model) => {
+      const id = typeof model === 'string' ? model : model.id
+      const name = typeof model === 'string' ? getModelShortName(model) : (model.name ?? model.id)
+      return id.toLowerCase().includes(q) || name.toLowerCase().includes(q)
+    })
+  }, [availableModels, flatModelQuery])
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
@@ -238,45 +347,16 @@ export function ComposerModelMenu({
                     {isAuthenticated && (
                       <StyledDropdownMenuSubContent
                         collisionPadding={{ top: 56, bottom: 16, left: 16, right: 16 }}
-                        className="min-w-[220px] max-h-[min(400px,calc(100vh-140px))] overflow-y-auto [-webkit-app-region:no-drag]"
+                        className="min-w-[240px] max-h-[min(400px,calc(100vh-140px))] overflow-y-auto [-webkit-app-region:no-drag]"
                       >
-                        {/* Show models for this connection - use provider-specific models as fallback */}
-                        {(conn.models || ANTHROPIC_MODELS).map((model) => {
-                          const modelId = typeof model === 'string' ? model : model.id
-                          const modelName = typeof model === 'string'
-                            ? stripPiPrefixForDisplay(getModelShortName(model))
-                            : (model.name ?? stripPiPrefixForDisplay(model.id))
-                          const isSelectedModel = isCurrentConnection && currentModel === modelId
-                          const showVisionToggle = isCompatProvider(conn.providerType)
-                          const visionOn = showVisionToggle && modelSupportsImages(conn, modelId)
-                          return (
-                            <StyledDropdownMenuItem
-                              key={modelId}
-                              onSelect={() => {
-                                // If selecting a different connection, update both connection and model
-                                if (!isCurrentConnection && onConnectionChange) {
-                                  onConnectionChange(conn.slug)
-                                }
-                                // Always pass connection with model for proper persistence
-                                onModelChange(modelId, conn.slug)
-                              }}
-                              className="flex cursor-pointer items-center justify-between"
-                            >
-                              <div className={ITEM_NAME}>{modelName}</div>
-                              <div className="ml-3 flex shrink-0 items-center gap-1">
-                                {showVisionToggle && (
-                                  <VisionToggle
-                                    visionOn={visionOn}
-                                    onToggle={() => onToggleVision(conn.slug, modelId, !visionOn)}
-                                  />
-                                )}
-                                {isSelectedModel && (
-                                  <Check className="size-4 text-secondary" />
-                                )}
-                              </div>
-                            </StyledDropdownMenuItem>
-                          )
-                        })}
+                        <SubConnectionModelList
+                          conn={conn}
+                          isCurrentConnection={isCurrentConnection}
+                          currentModel={currentModel}
+                          disabled={!isCurrentConnection && isProcessing}
+                          onModelChange={onModelChange}
+                          onToggleVision={onToggleVision}
+                        />
                       </StyledDropdownMenuSubContent>
                     )}
                   </DropdownMenuSub>
@@ -300,8 +380,29 @@ export function ComposerModelMenu({
               </>
             )}
             {/* Model options based on effective connection's provider type */}
+            {availableModels.length > MODEL_SEARCH_THRESHOLD && (
+              <div
+                className="flex items-center gap-1.5 border-b border-subtle px-2.5 py-1.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Search className="size-3 shrink-0 text-tertiary" />
+                <input
+                  type="text"
+                  value={flatModelQuery}
+                  onChange={(e) => setFlatModelQuery(e.target.value)}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  placeholder={t('apiSetup.searchModels', '搜索模型...')}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-tertiary"
+                />
+              </div>
+            )}
             <div className="max-h-[340px] overflow-y-auto">
-            {availableModels.map((model) => {
+            {filteredAvailableModels.length === 0 ? (
+              <div className="px-3 py-3 text-center text-caption text-tertiary">
+                {t('apiSetup.noMatchingModels', '没有匹配的模型')}
+              </div>
+            ) : (
+            filteredAvailableModels.map((model) => {
               const modelId = typeof model === 'string' ? model : model.id
               const modelName = typeof model === 'string'
                 ? stripPiPrefixForDisplay(getModelShortName(model))
@@ -336,7 +437,8 @@ export function ComposerModelMenu({
                   </div>
                 </StyledDropdownMenuItem>
               )
-            })}
+            })
+            )}
             </div>
           </>
         )}

@@ -1900,6 +1900,7 @@ export function FreeFormInput({
               contextDisplay={contextDisplay}
               contextLabels={contextLabels}
               isCompacting={contextStatus?.isCompacting}
+              isProcessing={isProcessing}
             />
           )}
 

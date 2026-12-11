@@ -759,6 +759,8 @@ interface ManagedSession {
   poolServer?: McpPoolServer
   // SDK session ID for conversation continuity
   sdkSessionId?: string
+  /** Set when the user switches to a different LLM connection mid-session so the next turn injects prior history cleanly. */
+  pendingConnectionHandoff?: boolean
   /** Accept & Compact state; persisted with the session header. */
   pendingPlanExecution?: StoredSession['pendingPlanExecution']
   // Token usage for display
@@ -5608,21 +5610,67 @@ export class SessionManager implements ISessionManager {
   }
 
   /**
-   * Set the LLM connection for a session.
-   * Can only be changed before the first message is sent (connection is locked after).
-   * This determines which LLM provider/backend will be used for this session.
+   * Build a one-shot handoff block when a session switches to a different LLM
+   * connection mid-conversation. Excludes the newly appended user prompt at the
+   * tail (which is sent as the main turn message).
    */
-  async setSessionConnection(sessionId: string, connectionSlug: string): Promise<void> {
+  private buildConnectionHandoffContext(managed: ManagedSession): string | null {
+    const history = managed.messages
+      .filter(m => (m.role === 'user' || m.role === 'assistant') && !m.isIntermediate && !m.isQueued)
+    // Drop the trailing user turn currently being sent so it is not duplicated in handoff context
+    const prior = history.length > 0 && history[history.length - 1]?.role === 'user'
+      ? history.slice(0, -1)
+      : history
+    if (prior.length === 0) return null
+
+    const MAX_MESSAGES = 20
+    const MAX_PER_MESSAGE_CHARS = 2_000
+    const MAX_TOTAL_CHARS = 28_000
+
+    const recent = prior.slice(-MAX_MESSAGES)
+    const formatted: string[] = []
+    let totalChars = 0
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const msg = recent[i]!
+      const role = msg.role === 'user' ? 'User' : 'Assistant'
+      const raw = (msg.content ?? '').trim()
+      if (!raw) continue
+      const clipped = raw.length > MAX_PER_MESSAGE_CHARS
+        ? `${raw.slice(0, MAX_PER_MESSAGE_CHARS)}…[truncated]`
+        : raw
+      const entry = `[${role}]: ${clipped}`
+      if (totalChars + entry.length > MAX_TOTAL_CHARS && formatted.length > 0) break
+      formatted.unshift(entry)
+      totalChars += entry.length
+    }
+
+    if (formatted.length === 0) return null
+
+    return `<connection_handoff>
+This conversation switched to a new model/provider connection mid-session.
+Here is the prior conversation transcript for continuity — respond naturally to the latest user message as a seamless continuation without repeating old replies:
+
+${formatted.join('\n\n')}
+</connection_handoff>`
+  }
+
+  /**
+   * Set (or switch) the LLM connection for a session.
+   * Supports both fresh sessions and mid-session switching across subscriptions / relays:
+   * when switching mid-session, disposes the old agent runtime, clears old SDK session IDs,
+   * selects a valid model for the target connection, and schedules one-shot history handoff
+   * for the next turn.
+   */
+  async setSessionConnection(sessionId: string, connectionSlug: string, preferredModel?: string): Promise<void> {
     const managed = this.sessions.get(sessionId)
     if (!managed) {
       sessionLog.warn(`setSessionConnection: session ${sessionId} not found`)
       throw new Error(`Session ${sessionId} not found`)
     }
 
-    // Only allow changing connection before first message (session hasn't started)
-    if (managed.messages && managed.messages.length > 0) {
-      sessionLog.warn(`setSessionConnection: cannot change connection after session has started (${sessionId})`)
-      throw new Error('Cannot change connection after session has started')
+    if (managed.isProcessing) {
+      sessionLog.warn(`setSessionConnection: cannot switch connection while processing (${sessionId})`)
+      throw new Error('Cannot switch connection while a response is in progress')
     }
 
     // Validate connection exists
@@ -5633,19 +5681,70 @@ export class SessionManager implements ISessionManager {
       throw new Error(`LLM connection "${connectionSlug}" not found`)
     }
 
+    const isChangingConnection = managed.llmConnection !== connectionSlug
+    const hasHistory = (managed.messages?.length ?? 0) > 0
+
+    // Resolve target model so we never leave an incompatible model ID from the previous connection
+    const connModelIds = (connection.models ?? [])
+      .map(m => (typeof m === 'string' ? m : m.id))
+      .filter(Boolean)
+    let resolvedModel = preferredModel ?? managed.model
+    if (isChangingConnection && !preferredModel) {
+      const stillValid = Boolean(resolvedModel && connModelIds.includes(resolvedModel))
+      if (!stillValid) {
+        resolvedModel = connection.defaultModel ?? connModelIds[0] ?? undefined
+      }
+    }
+
+    if (isChangingConnection && (managed.agent || managed.sdkSessionId || hasHistory)) {
+      await this.disposeManagedAgentRuntime(managed, 'connection-switch')
+      managed.sdkSessionId = undefined
+      managed.branchFromSdkSessionId = undefined
+      managed.branchFromSdkCwd = undefined
+      managed.branchFromSdkTurnId = undefined
+      managed.pendingConnectionHandoff = hasHistory
+      if (managed.tokenUsage?.contextUsage) {
+        managed.tokenUsage = {
+          ...managed.tokenUsage,
+          contextUsage: {
+            ...managed.tokenUsage.contextUsage,
+            usedTokens: null,
+            isStale: true,
+          },
+        }
+      }
+    }
+
+    const modelChanged = resolvedModel !== managed.model
     managed.llmConnection = connectionSlug
+    managed.model = resolvedModel
+    // Lock to the explicitly chosen connection so changing workspace defaults never drifts this session
+    managed.connectionLocked = hasHistory
+
     // Persist in-memory state directly to avoid race with pending queue writes
     this.persistSession(managed)
     await this.flushSession(managed.id)
-    sessionLog.info(`Set LLM connection for session ${sessionId} to ${connectionSlug}`)
+    sessionLog.info(
+      `Set LLM connection for session ${sessionId} to ${connectionSlug}` +
+      `${resolvedModel ? ` (model=${resolvedModel})` : ''}` +
+      `${managed.pendingConnectionHandoff ? ' [mid-session handoff armed]' : ''}`,
+    )
 
-    // Notify UI that connection changed (triggers capabilities refresh)
+    // Notify UI that connection (and model if adjusted) changed
     this.sendEvent({
       type: 'connection_changed',
       sessionId,
       connectionSlug,
       supportsBranching: resolveSupportsBranching(managed),
     }, managed.workspace.id)
+
+    if (modelChanged || preferredModel !== undefined) {
+      this.sendEvent({
+        type: 'session_model_changed',
+        sessionId,
+        model: resolvedModel ?? null,
+      }, managed.workspace.id)
+    }
   }
 
   // ============================================
@@ -6333,40 +6432,43 @@ export class SessionManager implements ISessionManager {
   }
 
   /**
-   * Update the model for a session
-   * Pass null to clear the session-specific model (will use global config)
-   * @param connection - Optional LLM connection slug (only applied if not already locked)
+   * Update the model for a session (and atomically switch connection when a different
+   * connection slug is provided, including mid-session).
+   * Pass null to clear the session-specific model (will use global config).
    */
   async updateSessionModel(sessionId: string, workspaceId: string, model: string | null, connection?: string): Promise<void> {
     sessionLog.info(`[updateSessionModel] sessionId=${sessionId}, model=${model}, connection=${connection}`)
     const managed = this.sessions.get(sessionId)
-    if (managed) {
-      managed.model = model ?? undefined
-      // Also update connection if provided and not already locked
-      if (connection && !managed.connectionLocked) {
-        managed.llmConnection = connection
-      }
-      // Persist to disk (include connection if it was updated)
-      const updates: { model?: string; llmConnection?: string } = { model: model ?? undefined }
-      if (connection && !managed.connectionLocked) {
-        updates.llmConnection = connection
-      }
-      await updateSessionMetadata(managed.workspace.rootPath, sessionId, updates)
-      // Update agent model if it already exists (takes effect on next query)
-      if (managed.agent) {
-        // Fallback chain: session model > workspace default > connection default
-        const wsConfig = loadWorkspaceConfig(managed.workspace.rootPath)
-        const sessionConn = resolveSessionConnection(managed.llmConnection, wsConfig?.defaults?.defaultLlmConnection)
-        const effectiveModel = model ?? wsConfig?.defaults?.model ?? sessionConn?.defaultModel!
-        sessionLog.info(`[updateSessionModel] Calling agent.setModel(${effectiveModel}) [agent exists=${!!managed.agent}, connectionLocked=${managed.connectionLocked}]`)
-        managed.agent.setModel(effectiveModel)
-      } else {
-        sessionLog.info(`[updateSessionModel] No agent yet, model will apply on next agent creation`)
-      }
-      // Notify renderer of the model change
-      this.sendEvent({ type: 'session_model_changed', sessionId, model }, managed.workspace.id)
-      sessionLog.info(`Session ${sessionId} model updated to: ${model ?? '(global config)'}`)
+    if (!managed) return
+
+    // Cross-connection switch: handle atomically via setSessionConnection so old runtime
+    // is disposed, SDK session ID is cleared, and mid-session history handoff is armed.
+    if (connection && connection !== managed.llmConnection) {
+      await this.setSessionConnection(sessionId, connection, model ?? undefined)
+      return
     }
+
+    managed.model = model ?? undefined
+    const updates: { model?: string; llmConnection?: string } = { model: model ?? undefined }
+    if (connection && !managed.llmConnection) {
+      managed.llmConnection = connection
+      updates.llmConnection = connection
+    }
+    await updateSessionMetadata(managed.workspace.rootPath, sessionId, updates)
+    // Update agent model if it already exists (takes effect on next query)
+    if (managed.agent) {
+      // Fallback chain: session model > workspace default > connection default
+      const wsConfig = loadWorkspaceConfig(managed.workspace.rootPath)
+      const sessionConn = resolveSessionConnection(managed.llmConnection, wsConfig?.defaults?.defaultLlmConnection)
+      const effectiveModel = model ?? wsConfig?.defaults?.model ?? sessionConn?.defaultModel!
+      sessionLog.info(`[updateSessionModel] Calling agent.setModel(${effectiveModel}) [agent exists=${!!managed.agent}, connectionLocked=${managed.connectionLocked}]`)
+      managed.agent.setModel(effectiveModel)
+    } else {
+      sessionLog.info(`[updateSessionModel] No agent yet, model will apply on next agent creation`)
+    }
+    // Notify renderer of the model change
+    this.sendEvent({ type: 'session_model_changed', sessionId, model }, managed.workspace.id)
+    sessionLog.info(`Session ${sessionId} model updated to: ${model ?? '(global config)'}`)
   }
 
   /**
@@ -7094,6 +7196,13 @@ export class SessionManager implements ISessionManager {
       // is not part of the stored message nor of the resend after a source activation.
       const turnContext: string[] = []
       // A /compact turn takes no turn context, so the notice waits for the next real turn.
+      if (managed.pendingConnectionHandoff && !isCompactCommand) {
+        const handoffBlock = this.buildConnectionHandoffContext(managed)
+        if (handoffBlock) {
+          turnContext.push(handoffBlock)
+        }
+        managed.pendingConnectionHandoff = false
+      }
       if (managed.wasInterrupted && !isCompactCommand) {
         turnContext.push('<system-reminder>The previous assistant response was interrupted by the user and may be incomplete. Do not repeat or continue the interrupted response unless asked. Focus on the new message above.</system-reminder>')
         managed.wasInterrupted = false

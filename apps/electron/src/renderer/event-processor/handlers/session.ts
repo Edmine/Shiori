@@ -527,6 +527,17 @@ export function handleConnectionChanged(
   event: LLMConnectionChangedEvent
 ): ProcessResult {
   const { session, streaming } = state
+  const connectionChanged = session.llmConnection !== event.connectionSlug
+  const nextTokenUsage = connectionChanged && session.tokenUsage?.contextUsage
+    ? {
+        ...session.tokenUsage,
+        contextUsage: {
+          ...session.tokenUsage.contextUsage,
+          usedTokens: null,
+          isStale: true,
+        },
+      }
+    : session.tokenUsage
 
   return {
     state: {
@@ -534,6 +545,7 @@ export function handleConnectionChanged(
         ...session,
         llmConnection: event.connectionSlug,
         ...(event.supportsBranching !== undefined && { supportsBranching: event.supportsBranching }),
+        ...(nextTokenUsage !== session.tokenUsage && { tokenUsage: nextTokenUsage }),
       },
       streaming,
     },

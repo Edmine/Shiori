@@ -77,10 +77,10 @@ describe('derivePickerMode', () => {
   })
 
   // -------------------------------------------------------------------------
-  // Mid-session lock preserved: switcher off, locked-single still rendered
+  // Mid-session switching unlocked: >=2 connections always yields switcher
   // -------------------------------------------------------------------------
 
-  test('non-empty session + single-model pi_compat default → locked-single (lock preserved)', () => {
+  test('non-empty session + >=2 connections + single-model pi_compat default → switcher (mid-session switch enabled)', () => {
     expect(
       derivePickerMode(
         input({
@@ -89,7 +89,19 @@ describe('derivePickerMode', () => {
           connectionCount: 5,
         }),
       ),
-    ).toBe('locked-single')
+    ).toBe('switcher')
+  })
+
+  test('non-empty session + >=2 connections + multi-model connection → switcher (mid-session switch enabled)', () => {
+    expect(
+      derivePickerMode(
+        input({
+          connectionDefaultModel: null,
+          isEmptySession: false,
+          connectionCount: 3,
+        }),
+      ),
+    ).toBe('switcher')
   })
 
   test('empty session + only 1 connection + single-model pi_compat default → locked-single (no switcher possible)', () => {
@@ -106,21 +118,21 @@ describe('derivePickerMode', () => {
     ).toBe('locked-single')
   })
 
-  // -------------------------------------------------------------------------
-  // Flat list: the unremarkable "list models for the active connection" case
-  // -------------------------------------------------------------------------
-
-  test('non-empty session + multi-model connection → flat', () => {
+  test('non-empty session + only 1 connection + single-model pi_compat default → locked-single', () => {
     expect(
       derivePickerMode(
         input({
-          connectionDefaultModel: null,
+          connectionDefaultModel: 'mistral-7b',
           isEmptySession: false,
-          connectionCount: 3,
+          connectionCount: 1,
         }),
       ),
-    ).toBe('flat')
+    ).toBe('locked-single')
   })
+
+  // -------------------------------------------------------------------------
+  // Flat list: the unremarkable "list models for the single active connection" case
+  // -------------------------------------------------------------------------
 
   test('empty session + only 1 multi-model connection → flat', () => {
     expect(

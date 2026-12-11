@@ -22,8 +22,16 @@ import {
   StyledDropdownMenuItem,
 } from "@/components/ui/styled-dropdown"
 import { cn } from "@/lib/utils"
-import { Check, ChevronDown, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react"
+import { Check, ChevronDown, Eye, EyeOff, Loader2, Plus, RefreshCw, Search, Star, X } from "lucide-react"
 import { pickTierDefaults, resolveTierModels, type PiModelInfo } from "./tier-models"
+import {
+  deselectFilteredModels,
+  mergeUniqueModels,
+  resolveInitialFetchedSelection,
+  selectFilteredModels,
+  setDefaultCustomModel,
+  toggleModelSelection,
+} from "./custom-model-picker-helpers"
 import {
   resolveCustomEndpointPayload,
   resolvePiAuthProviderForSubmit,
@@ -258,13 +266,15 @@ export function ApiKeyInput({
   const [claudeSonnetModel, setClaudeSonnetModel] = useState(initialClaudeSonnet)
   const [claudeHaikuModel, setClaudeHaikuModel] = useState(initialClaudeHaiku)
   const [claudeExtraModels, setClaudeExtraModels] = useState(initialClaudeExtra)
-  const [skipConnectionTest, setSkipConnectionTest] = useState(false)
+  const [testBeforeSave, setTestBeforeSave] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
 
   // Live custom/relay endpoint model discovery (/v1/models)
   const [fetchedModels, setFetchedModels] = useState<Array<{ id: string; displayName?: string }>>([])
   const [fetchingModels, setFetchingModels] = useState(false)
   const [fetchModelsError, setFetchModelsError] = useState<string | null>(null)
+  const [inlineModelFilter, setInlineModelFilter] = useState('')
+  const [manualModelDraft, setManualModelDraft] = useState('')
   const [openCustomPicker, setOpenCustomPicker] = useState<'main' | 'opus' | 'sonnet' | 'haiku' | 'extra' | 'default' | null>(null)
   const [customPickerFilter, setCustomPickerFilter] = useState('')
   const [customPickerPosition, setCustomPickerPosition] = useState<{ top: number; left: number; width: number } | null>(null)
@@ -329,16 +339,20 @@ export function ApiKeyInput({
           setClaudeMainModel(preferred)
           setModelError(null)
         }
-      } else if (
-        !connectionDefaultModel.trim() ||
-        connectionDefaultModel === COMPAT_ANTHROPIC_DEFAULTS ||
-        connectionDefaultModel === COMPAT_OPENAI_DEFAULTS
-      ) {
-        const currentIds = parseModelList(connectionDefaultModel)
-        if (!currentIds.some(id => idSet.has(id))) {
-          setConnectionDefaultModel(ids[0]!)
-          setModelError(null)
+        // If user hasn't picked extra models yet, include all other fetched models so they aren't lost
+        if (!claudeExtraModels.trim() && ids.length > 1) {
+          setClaudeExtraModels(ids.join(', '))
         }
+      } else {
+        const placeholderIds = [
+          ...parseModelList(COMPAT_ANTHROPIC_DEFAULTS),
+          ...parseModelList(COMPAT_OPENAI_DEFAULTS),
+        ]
+        const currentSelected = parseModelList(connectionDefaultModel)
+        const nextSelected = resolveInitialFetchedSelection(currentSelected, ids, placeholderIds)
+        setConnectionDefaultModel(nextSelected.join(', '))
+        setInlineModelFilter('')
+        setModelError(null)
       }
     } catch (err) {
       setFetchedModels([])
@@ -346,7 +360,7 @@ export function ApiKeyInput({
     } finally {
       setFetchingModels(false)
     }
-  }, [activePreset, apiKey, baseUrl, claudeAuthHeader, claudeMainModel, connectionDefaultModel, initialValues?.connectionSlug, protocolMode, t])
+  }, [activePreset, apiKey, baseUrl, claudeAuthHeader, claudeExtraModels, claudeMainModel, connectionDefaultModel, initialValues?.connectionSlug, protocolMode, t])
 
   const openCustomModelPicker = (
     slot: 'main' | 'opus' | 'sonnet' | 'haiku' | 'extra' | 'default',
@@ -616,15 +630,18 @@ export function ApiKeyInput({
         claudeCodeKernel: true,
         claudeAuthHeader,
         claudeModelMapping,
-        skipConnectionTest,
+        skipConnectionTest: !testBeforeSave,
       })
       return
     }
 
-    const parsedModels = parseModelList(connectionDefaultModel)
-    const requiresModel = !isDefaultProviderPreset && !!effectiveBaseUrl
-    if (requiresModel && parsedModels.length === 0) {
-      setModelError('Default model is required for custom endpoints.')
+    const parsedModels = mergeUniqueModels(
+      parseModelList(connectionDefaultModel),
+      parseModelList(manualModelDraft),
+    )
+    const isCustomEndpointFlow = !isDefaultProviderPreset && !!effectiveBaseUrl
+    if (isCustomEndpointFlow && parsedModels.length === 0) {
+      setModelError(t("apiSetup.customModelsRequired", "请先拉取并勾选至少一个模型，或手动输入模型 ID。"))
       return
     }
 
@@ -648,10 +665,13 @@ export function ApiKeyInput({
       connectionDefaultModel: parsedModels[0],
       models: parsedModels.length > 0 ? parsedModels : undefined,
       piAuthProvider: resolvedPiAuthProvider,
-      modelSelectionMode: isPiApiKeyFlow
-        ? (parsedModels.length > 0 ? 'userDefined3Tier' : 'automaticallySyncedFromProvider')
-        : undefined,
+      modelSelectionMode: customEndpoint
+        ? 'custom'
+        : isPiApiKeyFlow
+          ? (parsedModels.length > 0 ? 'userDefined3Tier' : 'automaticallySyncedFromProvider')
+          : undefined,
       customEndpoint,
+      skipConnectionTest: isCustomEndpointFlow ? !testBeforeSave : false,
     })
   }
 
@@ -1028,10 +1048,25 @@ export function ApiKeyInput({
                 </div>
 
                 <div className="space-y-1">
-                  <Label htmlFor="claude-extra-models" className="text-caption font-normal text-secondary">
-                    {t("apiSetup.claudeExtraModels", "更多可选模型")}{' '}
-                    <span className="text-tertiary">· {t("common.optional", "可选")}</span>
-                  </Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="claude-extra-models" className="text-caption font-normal text-secondary">
+                      {t("apiSetup.claudeExtraModels", "更多可选模型")}{' '}
+                      <span className="text-tertiary">· {t("common.optional", "可选")}</span>
+                    </Label>
+                    {fetchedModels.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => {
+                          const allIds = fetchedModels.map(m => m.id)
+                          setClaudeExtraModels(mergeUniqueModels(parseModelList(claudeExtraModels), allIds).join(', '))
+                        }}
+                        className="text-[11px] font-medium text-accent hover:underline cursor-pointer"
+                      >
+                        {t("apiSetup.importAllFetchedModels", { count: fetchedModels.length, defaultValue: `导入全部 ${fetchedModels.length} 个` })}
+                      </button>
+                    )}
+                  </div>
                   <div className="field-surface relative flex items-center rounded-md">
                     <Input
                       id="claude-extra-models"
@@ -1064,12 +1099,12 @@ export function ApiKeyInput({
               <label className="flex cursor-pointer items-center gap-2 text-label-sm text-secondary select-none">
                 <input
                   type="checkbox"
-                  checked={skipConnectionTest}
-                  onChange={(e) => setSkipConnectionTest(e.target.checked)}
+                  checked={testBeforeSave}
+                  onChange={(e) => setTestBeforeSave(e.target.checked)}
                   disabled={isDisabled}
                   className="size-3.5 rounded border-border accent-accent"
                 />
-                <span>{t("apiSetup.skipConnectionTest", "跳过连接测试，直接保存配置")}</span>
+                <span>{t("apiSetup.testConnectionBeforeSave", "保存前测试默认模型连通性（默认直接保存）")}</span>
               </label>
             </div>
           )}
@@ -1329,28 +1364,51 @@ export function ApiKeyInput({
             </>
           )}
         </div>
-      ) : !isDefaultProviderPreset && !(activePreset === 'custom' && protocolMode === 'claude-code') && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="connection-default-model" className="font-normal text-secondary">
-              {t("apiSetup.defaultModel", "默认模型")}{' '}
-              <span className="text-tertiary">
-                · {!isBedrock && baseUrl.trim() ? t("common.required", "必填") : t("common.optional", "可选")}
-              </span>
-            </Label>
-            {!isBedrock && baseUrl.trim() && (
-              <div className="flex items-center gap-2">
-                {fetchedModels.length > 0 && (
-                  <span className="text-caption text-tertiary">
-                    {t("apiSetup.fetchedModelsCount", { count: fetchedModels.length, defaultValue: `已获取 ${fetchedModels.length} 个模型` })}
-                  </span>
-                )}
+      ) : !isDefaultProviderPreset && !(activePreset === 'custom' && protocolMode === 'claude-code') && (() => {
+        const selectedModels = parseModelList(connectionDefaultModel)
+        const selectedSet = new Set(selectedModels)
+        const currentDefaultModel = selectedModels[0]
+        const filterText = inlineModelFilter.trim().toLowerCase()
+        const filteredFetched = filterText
+          ? fetchedModels.filter(m =>
+              m.id.toLowerCase().includes(filterText) ||
+              (m.displayName?.toLowerCase().includes(filterText) ?? false),
+            )
+          : fetchedModels
+        const filteredFetchedIds = filteredFetched.map(m => m.id)
+        const allFilteredSelected =
+          filteredFetchedIds.length > 0 && filteredFetchedIds.every(id => selectedSet.has(id))
+
+        const commitSelectedModels = (next: string[]) => {
+          setConnectionDefaultModel(next.join(', '))
+          setModelError(null)
+        }
+
+        const handleAddManualModels = () => {
+          const incoming = parseModelList(manualModelDraft)
+          if (incoming.length === 0) return
+          commitSelectedModels(mergeUniqueModels(selectedModels, incoming))
+          setManualModelDraft('')
+        }
+
+        return (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="custom-manual-model-input" className="font-normal text-secondary">
+                {t("apiSetup.availableModels", "可用模型")}{' '}
+                <span className="text-tertiary">
+                  {selectedModels.length > 0
+                    ? `· ${t("apiSetup.selectedModelsCount", { count: selectedModels.length, defaultValue: `已选 ${selectedModels.length} 个` })}`
+                    : `· ${!isBedrock && baseUrl.trim() ? t("common.required", "必填") : t("common.optional", "可选")}`}
+                </span>
+              </Label>
+              {!isBedrock && baseUrl.trim() && (
                 <button
                   type="button"
                   disabled={isDisabled || fetchingModels}
                   onClick={handleFetchCustomModels}
                   className={cn(
-                    "motion-press inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-inset transition-colors",
+                    "motion-press inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-inset transition-colors cursor-pointer",
                     "bg-raised text-secondary ring-border hover:bg-fill-hover hover:text-foreground",
                     (isDisabled || fetchingModels) && "opacity-50 pointer-events-none"
                   )}
@@ -1362,48 +1420,223 @@ export function ApiKeyInput({
                   )}
                   <span>{fetchingModels ? t("apiSetup.fetchingModels", "拉取中...") : t("apiSetup.fetchModels", "拉取模型")}</span>
                 </button>
+              )}
+            </div>
+
+            {/* Inline searchable multi-select checklist once models are fetched */}
+            {fetchedModels.length > 0 && (
+              <div className="overflow-hidden rounded-lg border border-border bg-foreground-2/40">
+                <div className="flex items-center gap-2 border-b border-subtle px-2.5 py-1.5">
+                  <Search className="size-3.5 shrink-0 text-tertiary" />
+                  <input
+                    type="text"
+                    value={inlineModelFilter}
+                    onChange={(e) => setInlineModelFilter(e.target.value)}
+                    placeholder={t("apiSetup.searchModelsCount", { count: fetchedModels.length, defaultValue: `搜索 ${fetchedModels.length} 个模型…` })}
+                    disabled={isDisabled}
+                    className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-tertiary"
+                  />
+                  <button
+                    type="button"
+                    disabled={isDisabled || filteredFetchedIds.length === 0}
+                    onClick={() => {
+                      commitSelectedModels(
+                        allFilteredSelected
+                          ? deselectFilteredModels(selectedModels, filteredFetchedIds)
+                          : selectFilteredModels(selectedModels, filteredFetchedIds),
+                      )
+                    }}
+                    className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-accent hover:bg-fill-hover cursor-pointer disabled:opacity-40"
+                  >
+                    {allFilteredSelected
+                      ? (filterText ? t("apiSetup.deselectFiltered", "取消筛选") : t("apiSetup.deselectAll", "全不选"))
+                      : (filterText
+                          ? t("apiSetup.selectFiltered", { count: filteredFetchedIds.length, defaultValue: `选筛选 (${filteredFetchedIds.length})` })
+                          : t("apiSetup.selectAll", "全选"))}
+                  </button>
+                  {selectedModels.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => commitSelectedModels([])}
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-tertiary hover:bg-fill-hover hover:text-foreground cursor-pointer"
+                    >
+                      {t("common.clear", "清空")}
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-52 overflow-y-auto p-1 space-y-0.5">
+                  {filteredFetched.length === 0 ? (
+                    <div className="px-2 py-4 text-center text-caption text-tertiary">
+                      {t("apiSetup.noMatchingModels", "没有匹配的模型")}
+                    </div>
+                  ) : (
+                    filteredFetched.map((model) => {
+                      const checked = selectedSet.has(model.id)
+                      const isDefault = currentDefaultModel === model.id
+                      return (
+                        <div
+                          key={model.id}
+                          onClick={() => !isDisabled && commitSelectedModels(toggleModelSelection(selectedModels, model.id))}
+                          className={cn(
+                            "group flex items-center gap-2 rounded-md px-2 py-1.5 text-xs cursor-pointer select-none transition-colors",
+                            checked ? "bg-fill-subtle/70 text-foreground" : "text-secondary hover:bg-fill-hover",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                              checked
+                                ? "border-accent bg-accent text-accent-fg"
+                                : "border-border bg-transparent",
+                            )}
+                          >
+                            {checked && <Check className="size-2.5" />}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-mono text-[11.5px]">{model.id}</div>
+                            {model.displayName && model.displayName !== model.id && (
+                              <div className="truncate text-[10.5px] text-tertiary">{model.displayName}</div>
+                            )}
+                          </div>
+                          {isDefault ? (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-tint px-1.5 py-0.5 text-[10px] font-medium text-accent-text">
+                              <Star className="size-2.5 fill-current" />
+                              <span>{t("apiSetup.defaultBadge", "默认")}</span>
+                            </span>
+                          ) : checked ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                commitSelectedModels(setDefaultCustomModel(selectedModels, model.id))
+                              }}
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-tertiary opacity-0 transition-opacity group-hover:opacity-100 hover:bg-fill-hover hover:text-foreground cursor-pointer"
+                            >
+                              {t("apiSetup.setAsDefault", "设为默认")}
+                            </button>
+                          ) : null}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
               </div>
             )}
-          </div>
-          <div className={cn(
-            "field-surface relative flex items-center rounded-md",
-            modelError && "ring-1 ring-destructive/40"
-          )}>
-            <Input
-              id="connection-default-model"
-              type="text"
-              value={connectionDefaultModel}
-              onChange={(e) => {
-                setConnectionDefaultModel(e.target.value)
-                setModelError(null)
-              }}
-              placeholder={t("apiSetup.defaultModelPlaceholder", "例如 gpt-5.2, claude-sonnet-4-5")}
-              className={cn("border-0 bg-transparent shadow-none", fetchedModels.length > 0 && "pr-8")}
-              disabled={isDisabled}
-            />
-            {fetchedModels.length > 0 && (
-              <button
-                type="button"
+
+            {/* Selected summary (compact chips for <= 8 models, summary bar for large selections) */}
+            {selectedModels.length > 0 && (
+              selectedModels.length <= 8 ? (
+                <div className="flex flex-wrap gap-1">
+                  {selectedModels.map((id, idx) => (
+                    <span
+                      key={id}
+                      className={cn(
+                        "inline-flex max-w-full items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px]",
+                        idx === 0
+                          ? "border-accent/40 bg-accent-tint/60 text-foreground"
+                          : "border-border bg-raised text-secondary",
+                      )}
+                    >
+                      {idx === 0 && <Star className="size-2.5 shrink-0 fill-current text-accent" />}
+                      <span className="truncate">{id}</span>
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          title={t("apiSetup.setAsDefault", "设为默认")}
+                          onClick={() => commitSelectedModels(setDefaultCustomModel(selectedModels, id))}
+                          className="text-tertiary hover:text-accent cursor-pointer"
+                        >
+                          <Star className="size-2.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${id}`}
+                        onClick={() => commitSelectedModels(toggleModelSelection(selectedModels, id))}
+                        className="text-tertiary hover:text-foreground cursor-pointer"
+                      >
+                        <X className="size-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2 rounded-md bg-foreground-2/60 px-2.5 py-1.5 text-[11.5px] text-secondary">
+                  <span className="truncate">
+                    {t("apiSetup.selectedSummaryWithDefault", {
+                      count: selectedModels.length,
+                      defaultModel: currentDefaultModel,
+                      defaultValue: `已选 ${selectedModels.length} 个模型 · 默认：${currentDefaultModel}`,
+                    })}
+                  </span>
+                </div>
+              )
+            )}
+
+            {/* Manual model ID entry (works both standalone without /v1/models and to append extra models) */}
+            <div className={cn(
+              "field-surface flex items-center gap-1 rounded-md pr-1",
+              modelError && "ring-1 ring-destructive/40"
+            )}>
+              <Input
+                id="custom-manual-model-input"
+                type="text"
+                value={manualModelDraft}
+                onChange={(e) => {
+                  setManualModelDraft(e.target.value)
+                  setModelError(null)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && manualModelDraft.trim()) {
+                    e.preventDefault()
+                    handleAddManualModels()
+                  }
+                }}
+                placeholder={
+                  fetchedModels.length > 0
+                    ? t("apiSetup.addManualModelPlaceholder", "手动补充模型 ID（逗号分隔，回车添加）")
+                    : t("apiSetup.defaultModelPlaceholder", "点击右上角「拉取模型」，或手动输入模型 ID（逗号分隔）")
+                }
+                className="h-8 border-0 bg-transparent text-xs shadow-none"
                 disabled={isDisabled}
-                onClick={(e) => openCustomModelPicker('default', e.currentTarget.parentElement!)}
-                className="absolute right-1.5 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
-                aria-label={t("apiSetup.selectModel", "选择模型...")}
-              >
-                <ChevronDown className="size-3.5" />
-              </button>
+              />
+              {manualModelDraft.trim() && (
+                <button
+                  type="button"
+                  disabled={isDisabled}
+                  onClick={handleAddManualModels}
+                  className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded bg-fill-hover px-2 text-[11px] font-medium text-foreground hover:bg-fill-pressed cursor-pointer"
+                >
+                  <Plus className="size-3" />
+                  <span>{t("common.add", "添加")}</span>
+                </button>
+              )}
+            </div>
+
+            {fetchModelsError && (
+              <p className="text-xs text-destructive">{fetchModelsError}</p>
+            )}
+            {modelError && (
+              <p className="text-xs text-destructive">{modelError}</p>
+            )}
+
+            {!isBedrock && baseUrl.trim() && (
+              <label className="flex cursor-pointer items-center gap-2 pt-0.5 text-label-sm text-secondary select-none">
+                <input
+                  type="checkbox"
+                  checked={testBeforeSave}
+                  onChange={(e) => setTestBeforeSave(e.target.checked)}
+                  disabled={isDisabled}
+                  className="size-3.5 rounded border-border accent-accent"
+                />
+                <span>{t("apiSetup.testConnectionBeforeSave", "保存前测试默认模型连通性（默认直接保存）")}</span>
+              </label>
             )}
           </div>
-          {fetchModelsError && (
-            <p className="text-xs text-destructive">{fetchModelsError}</p>
-          )}
-          {modelError && (
-            <p className="text-xs text-destructive">{modelError}</p>
-          )}
-          <p className="text-label-sm text-tertiary">
-            {t("apiSetup.defaultModelHint", "可填单个模型 ID，或用英文逗号分隔多个模型（首个为默认模型，末尾用于标题摘要）。")}
-          </p>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Searchable dropdown for live-fetched custom endpoint models */}
       {openCustomPicker && customPickerPosition && fetchedModels.length > 0 && (
