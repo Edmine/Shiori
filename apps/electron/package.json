@@ -1,6 +1,6 @@
 {
   "name": "@craft-agent/electron",
-  "version": "0.3.0",
+  "version": "0.2.2",
   "description": "Shiori desktop AI workspace",
   "main": "dist/main.cjs",
   "private": true,
