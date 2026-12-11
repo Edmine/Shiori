@@ -19,6 +19,19 @@ const path = require('path');
 const fs = require('fs');
 
 module.exports = async function afterPack(context) {
+  // Check the packaged files, not the build tree. A clean Windows build used
+  // to ship without Pi even though electron-builder completed successfully.
+  if (context.electronPlatformName === 'win32') {
+    const piDir = path.join(context.appOutDir, 'resources', 'app', 'dist', 'resources', 'pi-agent-server');
+    for (const name of ['index.js', 'photon_rs_bg.wasm']) {
+      const file = path.join(piDir, name);
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile() || !stat.size) {
+        throw new Error(`Missing or empty packaged Pi component: ${file}`);
+      }
+    }
+  }
+
   // Only process macOS builds
   if (context.electronPlatformName !== 'darwin') {
     console.log('Skipping Liquid Glass icon (not macOS)');

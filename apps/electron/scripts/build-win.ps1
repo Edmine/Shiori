@@ -285,6 +285,16 @@ try {
     Pop-Location
 }
 
+# The Windows esbuild path bypasses electron-build-main.ts, which normally builds Pi.
+Write-Host "  Building Pi agent server..."
+Push-Location (Join-Path $RootDir 'packages/pi-agent-server')
+try {
+    bun run build
+    if ($LASTEXITCODE -ne 0) { throw "Pi agent server build failed" }
+} finally {
+    Pop-Location
+}
+
 # Build preload
 Write-Host "  Building preload..."
 Push-Location $RootDir
