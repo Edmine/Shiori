@@ -3,13 +3,16 @@ import { useTranslation } from 'react-i18next'
 import {
   Check,
   DatabaseZap,
+  FileCode2,
   Folder,
   FolderOpen,
   GitBranch,
   Hand,
   Keyboard,
+  MessageSquareText,
   Moon,
   PanelLeft,
+  Quote,
   Settings,
   SquarePen,
   Sun,
@@ -17,6 +20,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { Spinner } from '@craft-agent/ui'
+import { toast } from 'sonner'
 import {
   CommandDialog,
   CommandEmpty,
@@ -30,10 +34,18 @@ import {
 import { WorkspaceAvatar } from '@/components/ui/workspace-avatar'
 import { useActionLabel } from '@/actions'
 import { cn } from '@/lib/utils'
-import { rankPaletteSessions, type PaletteSessionCandidate } from './command-palette-helpers'
-import type { SettingsSubpage, Workspace } from '../../../shared/types'
+import {
+  filterPalettePages,
+  formatPaletteQuoteForDraft,
+  rankPaletteSessions,
+  splitSnippetHighlight,
+  type PalettePageCandidate,
+  type PaletteSessionCandidate,
+} from './command-palette-helpers'
+import type { SessionSearchResult, SettingsSubpage, Workspace } from '../../../shared/types'
 
 export const SHIORI_TOGGLE_RIGHT_PANEL_EVENT = 'shiori:toggle-right-panel'
+export const SHIORI_INSERT_DRAFT_TEXT_EVENT = 'shiori:insert-draft-text'
 
 export interface ShioriCommandPaletteProps {
   open: boolean
@@ -42,10 +54,12 @@ export interface ShioriCommandPaletteProps {
   sessions: PaletteSessionCandidate[]
   workspaces: Workspace[]
   activeWorkspaceId: string | null
+  activeSessionId?: string | null
   hasActiveSession: boolean
   isDark: boolean
   onNewChat: () => void
   onSelectSession: (sessionId: string) => void
+  onOpenPage?: (slug: string) => void
   onSelectWorkspace: (workspaceId: string) => void | Promise<void>
   onToggleTheme: () => void
   onToggleSidebar: () => void
@@ -62,6 +76,12 @@ export function dispatchToggleRightPanel(tab: 'diff' | 'files'): void {
   }))
 }
 
+export function dispatchInsertDraftText(sessionId: string, text: string): void {
+  window.dispatchEvent(new CustomEvent<{ sessionId: string; text: string }>(SHIORI_INSERT_DRAFT_TEXT_EVENT, {
+    detail: { sessionId, text },
+  }))
+}
+
 export function ShioriCommandPalette({
   open,
   openedWithKeyboard,
@@ -69,10 +89,12 @@ export function ShioriCommandPalette({
   sessions,
   workspaces,
   activeWorkspaceId,
+  activeSessionId,
   hasActiveSession,
   isDark,
   onNewChat,
   onSelectSession,
+  onOpenPage,
   onSelectWorkspace,
   onToggleTheme,
   onToggleSidebar,
@@ -83,6 +105,12 @@ export function ShioriCommandPalette({
   onOpenKeyboardShortcuts,
 }: ShioriCommandPaletteProps) {
   const { t } = useTranslation()
+  const [searchQuery, setSearchQuery] = React.useState('')
+  const [contentResults, setContentResults] = React.useState<SessionSearchResult[]>([])
+  const [isSearchingContent, setIsSearchingContent] = React.useState(false)
+  const [workspacePages, setWorkspacePages] = React.useState<PalettePageCandidate[]>([])
+  const searchSeqRef = React.useRef(0)
+
   const newChatHotkey = useActionLabel('app.newChat').hotkey
   const diffHotkey = useActionLabel('view.toggleDiffDrawer').hotkey
   const toggleThemeHotkey = useActionLabel('app.toggleTheme').hotkey
@@ -90,9 +118,85 @@ export function ShioriCommandPalette({
   const settingsHotkey = useActionLabel('app.settings').hotkey
   const shortcutsHotkey = useActionLabel('app.keyboardShortcuts').hotkey
 
+  const sessionTitleById = React.useMemo(() => {
+    const map = new Map<string, string>()
+    for (const item of sessions) {
+      map.set(item.id, item.title)
+    }
+    return map
+  }, [sessions])
+
+  // Reset transient query when palette opens/closes and refresh workspace pages list
+  React.useEffect(() => {
+    if (!open) {
+      setSearchQuery('')
+      setContentResults([])
+      setIsSearchingContent(false)
+      return
+    }
+    if (!activeWorkspaceId) {
+      setWorkspacePages([])
+      return
+    }
+    let cancelled = false
+    window.electronAPI?.getPages?.(activeWorkspaceId)
+      .then((loaded) => {
+        if (cancelled || !Array.isArray(loaded)) return
+        setWorkspacePages(
+          loaded.map((p) => ({
+            slug: p.config.slug,
+            name: p.config.name,
+            description: p.config.description,
+          })),
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspacePages([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, activeWorkspaceId])
+
+  // Debounced ripgrep full-text search across all workspace session transcripts
+  React.useEffect(() => {
+    const trimmed = searchQuery.trim()
+    if (!open || !activeWorkspaceId || trimmed.length < 2) {
+      setContentResults([])
+      setIsSearchingContent(false)
+      return
+    }
+
+    const seq = ++searchSeqRef.current
+    setIsSearchingContent(true)
+    const timer = window.setTimeout(() => {
+      const searchId = `pal-${seq}-${Date.now().toString(36)}`
+      window.electronAPI?.searchSessionContent?.(activeWorkspaceId, trimmed, searchId)
+        .then((results) => {
+          if (searchSeqRef.current !== seq) return
+          setContentResults(Array.isArray(results) ? results.slice(0, 12) : [])
+        })
+        .catch(() => {
+          if (searchSeqRef.current === seq) setContentResults([])
+        })
+        .finally(() => {
+          if (searchSeqRef.current === seq) setIsSearchingContent(false)
+        })
+    }, 160)
+
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [open, activeWorkspaceId, searchQuery])
+
   const rankedSessions = React.useMemo(
     () => rankPaletteSessions(sessions, 16),
     [sessions],
+  )
+
+  const matchedPages = React.useMemo(
+    () => filterPalettePages(workspacePages, searchQuery, 8),
+    [workspacePages, searchQuery],
   )
 
   const runAndClose = React.useCallback(
@@ -101,6 +205,19 @@ export function ShioriCommandPalette({
       action()
     },
     [onOpenChange],
+  )
+
+  const handleQuoteSnippet = React.useCallback(
+    (sessionId: string, snippet: string) => {
+      if (!activeSessionId) return
+      const sessionTitle = sessionTitleById.get(sessionId) ?? sessionId
+      const formatted = formatPaletteQuoteForDraft({ sessionTitle, snippet })
+      if (!formatted) return
+      onOpenChange(false)
+      dispatchInsertDraftText(activeSessionId, formatted)
+      toast.success(t('commandPalette.quotedToDraft', '已引用到当前输入框'))
+    },
+    [activeSessionId, sessionTitleById, onOpenChange, t],
   )
 
   const settingsDestinations = React.useMemo(
@@ -123,14 +240,110 @@ export function ShioriCommandPalette({
       title={t('commandPalette.title', { defaultValue: '命令面板' })}
     >
       <CommandInput
-        placeholder={t('commandPalette.placeholder', {
-          defaultValue: '搜索会话、工作区、设置或执行操作…',
+        value={searchQuery}
+        onValueChange={setSearchQuery}
+        placeholder={t('commandPalette.placeholderFullText', {
+          defaultValue: '搜索全部历史对话正文、Pages、会话、设置或操作…',
         })}
       />
-      <CommandList className="max-h-[380px]">
+      <CommandList className="max-h-[420px]">
         <CommandEmpty>
-          {t('commandPalette.empty', { defaultValue: '没有找到匹配项' })}
+          {isSearchingContent
+            ? t('commandPalette.searchingMessages', { defaultValue: '正在全文检索历史对话…' })
+            : t('commandPalette.empty', { defaultValue: '没有找到匹配项' })}
         </CommandEmpty>
+
+        {searchQuery.trim().length >= 2 && (isSearchingContent || contentResults.length > 0) && (
+          <>
+            <CommandGroup
+              heading={
+                isSearchingContent
+                  ? t('commandPalette.searchingMessages', { defaultValue: '正在全文检索历史对话…' })
+                  : t('commandPalette.groupMessageMatches', { defaultValue: '历史对话正文命中' })
+              }
+            >
+              {contentResults.map((result) => {
+                const title = sessionTitleById.get(result.sessionId) ?? result.sessionId
+                const firstSnippet = result.matches[0]?.snippet ?? ''
+                const segments = splitSnippetHighlight(firstSnippet, searchQuery)
+                return (
+                  <CommandItem
+                    key={`msg-hit-${result.sessionId}`}
+                    value={`${searchQuery} ${title} ${firstSnippet} ${result.sessionId}`}
+                    onSelect={() => runAndClose(() => onSelectSession(result.sessionId))}
+                    className="items-start py-2"
+                  >
+                    <MessageSquareText className="mt-0.5 size-4 shrink-0 text-accent" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium text-foreground">{title}</span>
+                        <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-0.25 text-[10px] tabular-nums text-tertiary">
+                          {t('commandPalette.matchCount', { count: result.matchCount, defaultValue: `${result.matchCount} 处` })}
+                        </span>
+                      </div>
+                      {segments.length > 0 && (
+                        <div className="line-clamp-2 text-[12px] leading-snug text-tertiary">
+                          {segments.map((seg, idx) =>
+                            seg.match ? (
+                              <mark
+                                key={idx}
+                                className="rounded-[2px] bg-accent-tint px-0.5 font-medium text-accent-text"
+                              >
+                                {seg.text}
+                              </mark>
+                            ) : (
+                              <React.Fragment key={idx}>{seg.text}</React.Fragment>
+                            ),
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {hasActiveSession && activeSessionId && firstSnippet && (
+                      <button
+                        type="button"
+                        title={t('commandPalette.quoteToCurrentChat', '引用片段到当前对话')}
+                        aria-label={t('commandPalette.quoteToCurrentChat', '引用片段到当前对话')}
+                        onClick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          handleQuoteSnippet(result.sessionId, firstSnippet)
+                        }}
+                        className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border border-foreground/10 px-1.5 py-0.5 text-[11px] text-secondary transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
+                      >
+                        <Quote className="size-3" />
+                        <span>{t('commandPalette.quoteAction', '引用')}</span>
+                      </button>
+                    )}
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+            <CommandSeparator />
+          </>
+        )}
+
+        {onOpenPage && matchedPages.length > 0 && (
+          <>
+            <CommandGroup heading={t('commandPalette.groupPages', { defaultValue: '持久 Pages' })}>
+              {matchedPages.map((page) => (
+                <CommandItem
+                  key={`page-${page.slug}`}
+                  value={`page ${page.name} ${page.description ?? ''} ${page.slug}`}
+                  onSelect={() => runAndClose(() => onOpenPage(page.slug))}
+                >
+                  <FileCode2 className="size-4 shrink-0 text-accent" />
+                  <span className="truncate font-medium">{page.name}</span>
+                  {page.description && (
+                    <span className="ml-2 min-w-0 flex-1 truncate text-[12px] text-tertiary">
+                      {page.description}
+                    </span>
+                  )}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+            <CommandSeparator />
+          </>
+        )}
 
         <CommandGroup heading={t('commandPalette.groupActions', { defaultValue: '快速操作' })}>
           <CommandItem

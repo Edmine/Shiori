@@ -71,6 +71,9 @@ export function ContextUsageChip({ display, labels, isProcessing, showMeter = tr
         <div className="space-y-0.5">
           <div>{labels.window}: {labels.usage}</div>
           {labels.qualifier && <div className="text-tertiary">{labels.qualifier}</div>}
+          {labels.cacheHit && (
+            <div className="text-secondary">{labels.cacheHit}</div>
+          )}
           {labels.optimizationSaved && (
             <div className="text-success">{labels.optimizationSaved}</div>
           )}

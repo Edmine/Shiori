@@ -45,4 +45,31 @@ describe('truthful context occupancy', () => {
     expect(labels.optimizationSaved).toContain('"count":7')
     expect(labels.shadowReady).toBe('chat.contextUsage.shadowReady')
   })
+
+  it('computes real prompt cache hit rate from provider cacheReadTokens / inputTokens', () => {
+    const display = getContextDisplay({
+      inputTokens: 100_000,
+      cacheReadTokens: 86_000,
+      contextUsage: {
+        usedTokens: 42_000,
+        limitTokens: 200_000,
+        limitKind: 'compaction',
+        isEstimate: true,
+        isStale: false,
+        canCompact: true,
+      },
+    })
+    expect(display.cacheHitPercent).toBe(86)
+    expect(display.cacheReadTokens).toBe(86_000)
+
+    const labels = getContextDisplayLabels(display, (key, opts) =>
+      opts ? `${key}:${JSON.stringify(opts)}` : key,
+    )
+    expect(labels.cacheHit).toContain('chat.contextUsage.cacheHit')
+    expect(labels.cacheHit).toContain('"percent":86')
+
+    // Zero or absent cacheReadTokens yields null / empty label
+    const noCache = getContextDisplay({ inputTokens: 50_000, cacheReadTokens: 0 })
+    expect(noCache.cacheHitPercent).toBeNull()
+  })
 })

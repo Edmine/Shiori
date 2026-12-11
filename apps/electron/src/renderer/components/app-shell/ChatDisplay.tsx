@@ -5,6 +5,7 @@ import { useAtom } from "jotai"
 import { Bot, Info } from "lucide-react"
 import { toast } from "sonner"
 import { turnDisplayModeAtom } from "@/atoms/turn-density"
+import { SHIORI_INSERT_DRAFT_TEXT_EVENT } from "./ShioriCommandPalette"
 
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
@@ -903,6 +904,21 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   }, [onSendMessage])
 
   const [turnDisplayMode, setTurnDisplayMode] = useAtom(turnDisplayModeAtom)
+
+  // Listen for "Quote into current chat" events dispatched from ShioriCommandPalette
+  useEffect(() => {
+    if (!session) return
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; text?: string }>).detail
+      if (!detail || detail.sessionId !== session.id || !detail.text) return
+      onInputChange?.(appendRestoredInput(inputValue, detail.text))
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus()
+      })
+    }
+    window.addEventListener(SHIORI_INSERT_DRAFT_TEXT_EVENT, handler)
+    return () => window.removeEventListener(SHIORI_INSERT_DRAFT_TEXT_EVENT, handler)
+  }, [session, inputValue, onInputChange, textareaRef])
 
   const persistWidgetAsPage = useCallback(async (payload: InteractiveUiPersistPayload): Promise<{ slug: string; name: string } | null> => {
     if (!session) return null
@@ -1910,6 +1926,8 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
               contextStatus: {
                 isCompacting: session.currentStatus?.statusType === 'compacting',
                 inputTokens: session.tokenUsage?.inputTokens,
+                cacheReadTokens: session.tokenUsage?.cacheReadTokens,
+                cacheCreationTokens: session.tokenUsage?.cacheCreationTokens,
                 contextWindow: session.tokenUsage?.contextWindow,
                 contextUsage: session.tokenUsage?.contextUsage,
               },

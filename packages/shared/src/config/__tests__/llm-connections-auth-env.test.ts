@@ -179,7 +179,7 @@ describe('Claude Code custom relay auth env handling', () => {
   it('resetManagedAnthropicAuthEnvVars clears ANTHROPIC_AUTH_TOKEN', () => {
     process.env.ANTHROPIC_AUTH_TOKEN = 'temporary-token'
     resetManagedAnthropicAuthEnvVars()
-    expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe(originalEnv.get('ANTHROPIC_AUTH_TOKEN'))
+    expect(process.env.ANTHROPIC_AUTH_TOKEN as string | undefined).toBe(originalEnv.get('ANTHROPIC_AUTH_TOKEN'))
   })
 
   it('injects CC-Switch style claudeModelMapping env vars for all slots', async () => {
@@ -265,10 +265,10 @@ describe('Claude Code custom relay auth env handling', () => {
 
     resetManagedAnthropicAuthEnvVars()
 
-    expect(process.env.ANTHROPIC_MODEL).toBe(originalEnv.get('ANTHROPIC_MODEL'))
-    expect(process.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_OPUS_MODEL'))
-    expect(process.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_SONNET_MODEL'))
-    expect(process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'))
-    expect(process.env.ANTHROPIC_SMALL_FAST_MODEL).toBe(originalEnv.get('ANTHROPIC_SMALL_FAST_MODEL'))
+    expect(process.env.ANTHROPIC_MODEL as string | undefined).toBe(originalEnv.get('ANTHROPIC_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_OPUS_MODEL as string | undefined).toBe(originalEnv.get('ANTHROPIC_DEFAULT_OPUS_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_SONNET_MODEL as string | undefined).toBe(originalEnv.get('ANTHROPIC_DEFAULT_SONNET_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL as string | undefined).toBe(originalEnv.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'))
+    expect(process.env.ANTHROPIC_SMALL_FAST_MODEL as string | undefined).toBe(originalEnv.get('ANTHROPIC_SMALL_FAST_MODEL'))
   })
 })

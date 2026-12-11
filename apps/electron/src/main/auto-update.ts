@@ -1,370 +1,231 @@
 /**
- * Auto-update module using electron-updater
+ * Shiori Desktop Auto-Update Module (GitHub Releases)
  *
- * Handles checking for updates, downloading, and installing via the standard
- * electron-updater library. Updates are served from https://thecraftagents.com/electron/latest
- * using the generic provider (YAML manifests + binaries on R2/S3).
+ * Checks `Edmine/Shiori` GitHub Releases (overrideable via `SHIORI_UPDATE_REPO`),
+ * downloads the matching OS/arch asset with live progress + SHA-256 verification
+ * against `SHA256SUMS.txt`, and hands off cleanly to the platform installer.
  *
- * Platform behavior:
- * - macOS: Downloads zip, extracts and swaps app bundle atomically
- * - Windows: Downloads NSIS installer, runs silently on quit
- * - Linux: Downloads AppImage, replaces current file
- *
- * All platforms support download-progress events (electron-updater v6.8.0+).
- * quitAndInstall() handles restart natively — no external scripts.
+ * Works seamlessly with unsigned open-source releases across Windows, macOS, and Linux.
  */
 
-import { autoUpdater } from 'electron-updater'
-import { app, BrowserWindow } from 'electron'
-import { platform } from 'os'
-import * as path from 'path'
-import * as fs from 'fs'
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as path from 'node:path'
+import { arch, platform } from 'node:os'
+import { app, BrowserWindow, shell } from 'electron'
 import { mainLog, autoUpdateLog } from './logger'
-import { getAppVersion } from '@craft-agent/shared/version'
 import {
   getDismissedUpdateVersion,
   clearDismissedUpdateVersion,
 } from '@craft-agent/shared/config'
-import { readJsonFileSync } from '@craft-agent/shared/utils/files'
 import { RPC_CHANNELS, type UpdateInfo } from '../shared/types'
 import type { EventSink } from '@craft-agent/server-core/transport'
+import {
+  compareSemver,
+  downloadReleaseAsset,
+  fetchLatestGithubRelease,
+  normalizeVersion,
+  verifyExistingDownload,
+  type ResolvedReleaseUpdate,
+} from './github-release-updater'
 
-// Platform detection
 const PLATFORM = platform()
-const IS_MAC = PLATFORM === 'darwin'
+const ARCH = arch()
 const IS_WINDOWS = PLATFORM === 'win32'
+const IS_MAC = PLATFORM === 'darwin'
+const IS_LINUX = PLATFORM === 'linux'
 
-// Get the update cache directory path (for file watcher fallback on macOS)
-// electron-updater uses these paths:
-// - Windows: %LOCALAPPDATA%/{appName}-updater/pending
-// - macOS: ~/Library/Caches/{appName}-updater/pending
-// - Linux: ~/.cache/{appName}-updater/pending
-function getUpdateCacheDir(): string {
-  const appName = app.getName()
-  if (IS_MAC) {
-    return path.join(app.getPath('home'), 'Library', 'Caches', `${appName}-updater`, 'pending')
-  } else if (IS_WINDOWS) {
-    // Windows uses LOCALAPPDATA, not APPDATA (roaming)
-    const localAppData = process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local')
-    return path.join(localAppData, `${appName}-updater`, 'pending')
-  } else {
-    // Linux
-    return path.join(app.getPath('home'), '.cache', `${appName}-updater`, 'pending')
+/**
+ * Resolve the actual Shiori desktop app version (`apps/electron/package.json`),
+ * NOT the upstream Craft Agents shared package version (`0.15.x`).
+ */
+function getShioriDesktopVersion(): string {
+  try {
+    const v = app.getVersion()
+    if (v && /^\d+\.\d+\.\d+/.test(v)) return normalizeVersion(v)
+  } catch { /* fallback below */ }
+  return '0.2.2'
+}
+
+/**
+ * Detect whether the Windows build is running as an unpacked portable ZIP
+ * (next to `Shiori.exe` without an NSIS uninstaller) so we pick the matching asset.
+ */
+function isWindowsPortableBuild(): boolean {
+  if (!IS_WINDOWS || !app.isPackaged) return false
+  try {
+    const exeDir = path.dirname(app.getPath('exe'))
+    const hasUninstaller = fs.readdirSync(exeDir).some((f) => /^Uninstall.*\.exe$/i.test(f))
+    return !hasUninstaller
+  } catch {
+    return false
   }
+}
+
+function getUpdateCacheDir(version: string): string {
+  return path.join(app.getPath('userData'), 'updates', `v${normalizeVersion(version)}`)
+}
+
+function isAutoUpdateEnabled(): boolean {
+  if (process.env.SHIORI_DISABLE_AUTO_UPDATE === '1') return false
+  return true
 }
 
 // Module state — keeps track of update info for IPC queries
 let updateInfo: UpdateInfo = {
   available: false,
-  currentVersion: getAppVersion(),
+  currentVersion: getShioriDesktopVersion(),
   latestVersion: null,
   downloadState: 'idle',
   downloadProgress: 0,
 }
 
 let eventSink: EventSink | null = null
-
-// Flag to indicate update is in progress — used to prevent force exit during quitAndInstall
 let __isUpdating = false
+let resolvedUpdate: ResolvedReleaseUpdate | null = null
+let downloadedAssetPath: string | null = null
+let checkInFlight: Promise<UpdateInfo> | null = null
+let downloadInFlight: Promise<void> | null = null
 
-// Hook fired immediately before quitAndInstall, while BrowserWindows still exist.
-// electron-updater destroys windows between quitAndInstall and before-quit firing,
-// so the regular before-quit save site would see an empty array.
 let beforeUpdateQuitHook: (() => void) | null = null
-
-// Hook fired (awaited) immediately before quitAndInstall, AFTER the window
-// snapshot. index.ts uses it to flush sessions + release resources BEFORE the
-// installer quit, so before-quit no longer needs to preventDefault (which
-// cancelled Squirrel.Mac's quit and left the update downloaded-but-not-installed).
 let beforeUpdateInstallHook: (() => Promise<void>) | null = null
-
-// Hook fired when quitAndInstall throws AFTER beforeUpdateInstallHook already tore
-// the app down (sessions flushed, services disposed, lock released, isQuitting set).
-// The process cannot safely keep running at that point — index.ts uses this to
-// inform the user and relaunch into a fresh process instead of leaving a zombie
-// app whose next quit would skip the flush entirely (#891).
 let installQuitFailedHook: (() => void) | null = null
 
-/**
- * Register a callback to run inside installUpdate() before quitAndInstall.
- * Used by index.ts to snapshot multi-window state while windows are still alive.
- */
 export function setBeforeUpdateQuitHook(fn: () => void): void {
   beforeUpdateQuitHook = fn
 }
 
-/**
- * Register an async callback run (awaited) inside installUpdate() right before
- * quitAndInstall. index.ts uses it to run the full quit cleanup so the installer
- * handoff isn't interrupted by the before-quit handler's preventDefault (#891).
- */
 export function setBeforeUpdateInstallHook(fn: () => Promise<void>): void {
   beforeUpdateInstallHook = fn
 }
 
-/**
- * Register the recovery callback for a quitAndInstall failure that happens after
- * the install cleanup hook already ran. index.ts relaunches the app from it.
- */
 export function setInstallQuitFailedHook(fn: () => void): void {
   installQuitFailedHook = fn
 }
 
-/**
- * Check if an update installation is in progress.
- * Used by main process to avoid force-quitting during update.
- */
 export function isUpdating(): boolean {
   return __isUpdating
 }
 
-/**
- * Set the event sink for broadcasting update events to renderer windows
- */
 export function setAutoUpdateEventSink(sink: EventSink): void {
   eventSink = sink
 }
 
-/**
- * Get current update info (called by IPC handler)
- */
 export function getUpdateInfo(): UpdateInfo {
-  return { ...updateInfo }
+  return {
+    ...updateInfo,
+    currentVersion: getShioriDesktopVersion(),
+  }
 }
 
-/**
- * Broadcast update info to all renderer windows.
- * Creates a snapshot to avoid race conditions during broadcast.
- */
 function broadcastUpdateInfo(): void {
   if (!eventSink) return
-
-  const snapshot = { ...updateInfo }
-  eventSink(RPC_CHANNELS.update.AVAILABLE, { to: 'all' }, snapshot)
+  eventSink(RPC_CHANNELS.update.AVAILABLE, { to: 'all' }, getUpdateInfo())
 }
 
-/**
- * Broadcast download progress to all renderer windows.
- */
 function broadcastDownloadProgress(progress: number): void {
   if (!eventSink) return
-
   eventSink(RPC_CHANNELS.update.DOWNLOAD_PROGRESS, { to: 'all' }, progress)
 }
 
-// ─── Configure electron-updater ───────────────────────────────────────────────
-
-// Auto-download updates in the background after detection
-autoUpdater.autoDownload = true
-
-// Install on app quit (if update is downloaded but user hasn't clicked "Restart")
-autoUpdater.autoInstallOnAppQuit = true
-
-// Use the logger for electron-updater internal logging
-autoUpdater.logger = {
-  info: (msg: unknown) => mainLog.info('[electron-updater]', msg),
-  warn: (msg: unknown) => mainLog.warn('[electron-updater]', msg),
-  error: (msg: unknown) => mainLog.error('[electron-updater]', msg),
-  debug: (msg: unknown) => mainLog.info('[electron-updater:debug]', msg),
-}
-
-// ─── Event handlers ───────────────────────────────────────────────────────────
-
-autoUpdater.on('checking-for-update', () => {
-  mainLog.info('[auto-update] Checking for updates...')
-})
-
-autoUpdater.on('update-available', (info) => {
-  autoUpdateLog.info(`Update available: ${updateInfo.currentVersion} → ${info.version}`)
-
-  // First, check electron-updater's internal state (most reliable)
-  const internalState = checkElectronUpdaterState()
-  if (internalState.ready) {
-    mainLog.info(`[auto-update] electron-updater reports download ready`)
-    updateInfo = {
-      ...updateInfo,
-      available: true,
-      latestVersion: info.version,
-      downloadState: 'ready',
-      downloadProgress: 100,
-    }
-    broadcastUpdateInfo()
-    return
-  }
-
-  // Fallback: check if file exists in cache directory
-  const existing = checkForExistingDownload()
-  if (existing.exists) {
-    mainLog.info(`[auto-update] Update already downloaded (file check), setting state to ready`)
-    updateInfo = {
-      ...updateInfo,
-      available: true,
-      latestVersion: info.version,
-      downloadState: 'ready',
-      downloadProgress: 100,
-    }
-    broadcastUpdateInfo()
-    return
-  }
-
-  updateInfo = {
-    ...updateInfo,
-    available: true,
-    latestVersion: info.version,
-    downloadState: 'downloading',
-    downloadProgress: 0,
-  }
-  broadcastUpdateInfo()
-})
-
-autoUpdater.on('update-not-available', (info) => {
-  mainLog.info(`[auto-update] Already up to date (${info.version})`)
-
-  updateInfo = {
-    ...updateInfo,
-    available: false,
-    latestVersion: info.version,
-    downloadState: 'idle',
-  }
-  broadcastUpdateInfo()
-})
-
-autoUpdater.on('download-progress', (progress) => {
-  const percent = Math.round(progress.percent)
-  updateInfo = { ...updateInfo, downloadProgress: percent }
-  broadcastDownloadProgress(percent)
-})
-
-autoUpdater.on('update-downloaded', async (info) => {
-  autoUpdateLog.info(`Update downloaded: v${info.version}`)
-
-  updateInfo = {
-    ...updateInfo,
-    available: true,
-    latestVersion: info.version,
-    downloadState: 'ready',
-    downloadProgress: 100,
-  }
-  broadcastUpdateInfo()
-
-  // Rebuild menu to show "Install Update..." option
-  const { rebuildMenu } = await import('./menu')
-  rebuildMenu()
-})
-
-autoUpdater.on('error', (error) => {
-  autoUpdateLog.error('electron-updater error', error)
-
-  updateInfo = {
-    ...updateInfo,
-    downloadState: 'error',
-    error: error.message,
-  }
-  broadcastUpdateInfo()
-})
-
-// ─── Exported API ─────────────────────────────────────────────────────────────
-
-/**
- * Check if electron-updater already has a validated download ready.
- * This uses electron-updater's internal state which is more reliable than file checks.
- */
-function checkElectronUpdaterState(): { ready: boolean; version?: string } {
+async function notifyMenuRebuild(): Promise<void> {
   try {
-    // Access electron-updater's internal downloadedUpdateHelper
-    // @ts-expect-error - accessing internal API for reliability
-    const helper = autoUpdater.downloadedUpdateHelper
-    if (helper) {
-      mainLog.info(`[auto-update] downloadedUpdateHelper exists, cacheDir: ${helper.cacheDir}`)
-      // @ts-expect-error - accessing internal API
-      const versionInfo = helper.versionInfo
-      if (versionInfo) {
-        mainLog.info(`[auto-update] electron-updater has validated download: ${JSON.stringify(versionInfo)}`)
-        return { ready: true, version: versionInfo.version }
-      }
-    }
-  } catch (error) {
-    mainLog.warn('[auto-update] Error checking electron-updater state:', error)
-  }
-  return { ready: false }
+    const { rebuildMenu } = await import('./menu')
+    rebuildMenu()
+  } catch { /* ignore */ }
 }
 
-/**
- * Options for checkForUpdates
- */
+async function startBackgroundDownload(update: ResolvedReleaseUpdate): Promise<void> {
+  if (downloadInFlight) return downloadInFlight
+
+  const destPath = path.join(getUpdateCacheDir(update.version), update.asset.name)
+
+  downloadInFlight = (async () => {
+    try {
+      // Reuse already-downloaded, SHA-verified file if present
+      if (await verifyExistingDownload(destPath, update.expectedSha256)) {
+        mainLog.info(`[auto-update] Verified cached update ready: ${destPath}`)
+        downloadedAssetPath = destPath
+        updateInfo = {
+          ...updateInfo,
+          available: true,
+          latestVersion: update.version,
+          downloadState: 'ready',
+          downloadProgress: 100,
+          error: undefined,
+        }
+        broadcastUpdateInfo()
+        await notifyMenuRebuild()
+        return
+      }
+
+      updateInfo = {
+        ...updateInfo,
+        available: true,
+        latestVersion: update.version,
+        downloadState: 'downloading',
+        downloadProgress: 0,
+        error: undefined,
+      }
+      broadcastUpdateInfo()
+
+      autoUpdateLog.info(`Downloading Shiori v${update.version} (${update.asset.name})...`)
+      const verifiedPath = await downloadReleaseAsset({
+        url: update.asset.browser_download_url,
+        destPath,
+        expectedSize: update.asset.size,
+        expectedSha256: update.expectedSha256,
+        onProgress: (percent) => {
+          updateInfo = { ...updateInfo, downloadProgress: percent }
+          broadcastDownloadProgress(percent)
+        },
+      })
+
+      downloadedAssetPath = verifiedPath
+      autoUpdateLog.info(`Update downloaded and verified: v${update.version} -> ${verifiedPath}`)
+      updateInfo = {
+        ...updateInfo,
+        available: true,
+        latestVersion: update.version,
+        downloadState: 'ready',
+        downloadProgress: 100,
+        error: undefined,
+      }
+      broadcastUpdateInfo()
+      await notifyMenuRebuild()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Download failed'
+      autoUpdateLog.error('Update download failed', error)
+      updateInfo = {
+        ...updateInfo,
+        downloadState: 'error',
+        error: message,
+      }
+      broadcastUpdateInfo()
+    } finally {
+      downloadInFlight = null
+    }
+  })()
+
+  return downloadInFlight
+}
+
 interface CheckOptions {
   /** If true, automatically start download when update is found (default: true) */
   autoDownload?: boolean
 }
 
 /**
- * Check if a downloaded update already exists in the cache directory.
- * This helps detect updates that were downloaded in a previous session.
- */
-function checkForExistingDownload(): { exists: boolean; version?: string } {
-  try {
-    const cacheDir = getUpdateCacheDir()
-    mainLog.info(`[auto-update] Checking cache directory: ${cacheDir}`)
-
-    if (!fs.existsSync(cacheDir)) {
-      mainLog.info(`[auto-update] Cache directory does not exist`)
-      return { exists: false }
-    }
-
-    const files = fs.readdirSync(cacheDir)
-    mainLog.info(`[auto-update] Files in cache: ${JSON.stringify(files)}`)
-
-    // Look for update info file that electron-updater creates
-    const updateInfoFile = files.find(f => f === 'update-info.json')
-    if (updateInfoFile) {
-      const infoPath = path.join(cacheDir, updateInfoFile)
-      const info = readJsonFileSync(infoPath) as Record<string, unknown> | null
-      mainLog.info(`[auto-update] update-info.json contents: ${JSON.stringify(info)}`)
-
-      // electron-updater uses 'fileName' (not 'path') in update-info.json
-      const fileName = (info?.fileName || info?.path) as string | undefined
-      if (fileName && fs.existsSync(path.join(cacheDir, fileName))) {
-        mainLog.info(`[auto-update] Found existing download via update-info.json: ${fileName}`)
-        return { exists: true, version: info?.version as string }
-      }
-    }
-
-    // Fallback: check for any installer/zip/dmg file
-    const downloadFile = files.find(f =>
-      f.endsWith('.zip') ||
-      f.endsWith('.exe') ||
-      f.endsWith('.AppImage') ||
-      f.endsWith('.dmg') ||
-      f.endsWith('.nupkg')
-    )
-    if (downloadFile) {
-      mainLog.info(`[auto-update] Found existing download file: ${downloadFile}`)
-      return { exists: true }
-    }
-
-    mainLog.info(`[auto-update] No existing download found in cache`)
-    return { exists: false }
-  } catch (error) {
-    mainLog.warn('[auto-update] Error checking for existing download:', error)
-    return { exists: false }
-  }
-}
-
-function isAutoUpdateEnabled(): boolean {
-  return Boolean(process.env.SHIORI_UPDATE_URL?.trim())
-}
-
-/**
- * Check for available updates.
- * Returns the current UpdateInfo state after check completes.
- *
- * @param options.autoDownload - If false, only checks without downloading (for manual "Check Now")
+ * Check GitHub Releases for a newer version of Shiori Desktop.
  */
 export async function checkForUpdates(options: CheckOptions = {}): Promise<UpdateInfo> {
+  const currentVersion = getShioriDesktopVersion()
+  updateInfo = { ...updateInfo, currentVersion }
+
   if (!isAutoUpdateEnabled()) {
     updateInfo = {
       available: false,
-      currentVersion: getAppVersion(),
+      currentVersion,
       latestVersion: null,
       downloadState: 'idle',
       downloadProgress: 0,
@@ -372,98 +233,166 @@ export async function checkForUpdates(options: CheckOptions = {}): Promise<Updat
     return getUpdateInfo()
   }
 
+  if (checkInFlight) return checkInFlight
+
   const { autoDownload = true } = options
 
-  // Temporarily override autoDownload for this check if needed
-  // (e.g., manual check from settings shouldn't auto-download on metered connections)
-  const previousAutoDownload = autoUpdater.autoDownload
-  autoUpdater.autoDownload = autoDownload
+  checkInFlight = (async () => {
+    try {
+      mainLog.info(`[auto-update] Checking GitHub Releases (current v${currentVersion})...`)
+      const latest = await fetchLatestGithubRelease({
+        target: {
+          platform: PLATFORM,
+          arch: ARCH,
+          isPortable: isWindowsPortableBuild(),
+        },
+      })
 
-  try {
-    // Check for updates - this returns a promise that resolves with the check result
-    const result = await autoUpdater.checkForUpdates()
-
-    // If update is available and was already downloaded, the update-downloaded event
-    // should fire. Wait a moment for events to settle before returning.
-    if (result?.updateInfo) {
-      // Give electron-updater time to fire update-downloaded if file exists
-      await new Promise(resolve => setTimeout(resolve, 500))
-
-      // Double-check: if we're still showing 'downloading' but file exists, update state
-      if (updateInfo.downloadState === 'downloading') {
-        const existing = checkForExistingDownload()
-        if (existing.exists) {
-          mainLog.info('[auto-update] Update already downloaded, updating state to ready')
-          updateInfo = {
-            ...updateInfo,
-            downloadState: 'ready',
-            downloadProgress: 100,
-          }
-          broadcastUpdateInfo()
+      if (!latest) {
+        updateInfo = {
+          available: false,
+          currentVersion,
+          latestVersion: currentVersion,
+          downloadState: 'idle',
+          downloadProgress: 0,
+          error: undefined,
         }
+        broadcastUpdateInfo()
+        return getUpdateInfo()
       }
-    }
-  } catch (error) {
-    autoUpdateLog.error('Update check failed', error)
-    updateInfo = {
-      ...updateInfo,
-      downloadState: 'error',
-      error: error instanceof Error ? error.message : 'Check failed',
-    }
-  } finally {
-    // Restore previous autoDownload setting
-    autoUpdater.autoDownload = previousAutoDownload
-  }
 
-  return getUpdateInfo()
+      if (compareSemver(latest.version, currentVersion) <= 0) {
+        mainLog.info(`[auto-update] Already up to date (current v${currentVersion}, latest v${latest.version})`)
+        resolvedUpdate = null
+        updateInfo = {
+          available: false,
+          currentVersion,
+          latestVersion: latest.version,
+          downloadState: 'idle',
+          downloadProgress: 0,
+          error: undefined,
+        }
+        broadcastUpdateInfo()
+        return getUpdateInfo()
+      }
+
+      resolvedUpdate = latest
+      autoUpdateLog.info(`Update available: v${currentVersion} -> v${latest.version} (${latest.asset.name})`)
+
+      const cachedPath = path.join(getUpdateCacheDir(latest.version), latest.asset.name)
+      if (await verifyExistingDownload(cachedPath, latest.expectedSha256)) {
+        downloadedAssetPath = cachedPath
+        updateInfo = {
+          available: true,
+          currentVersion,
+          latestVersion: latest.version,
+          downloadState: 'ready',
+          downloadProgress: 100,
+          error: undefined,
+        }
+        broadcastUpdateInfo()
+        await notifyMenuRebuild()
+        return getUpdateInfo()
+      }
+
+      if (autoDownload) {
+        updateInfo = {
+          available: true,
+          currentVersion,
+          latestVersion: latest.version,
+          downloadState: 'downloading',
+          downloadProgress: 0,
+          error: undefined,
+        }
+        broadcastUpdateInfo()
+        // Kick off download without blocking the IPC check response indefinitely
+        void startBackgroundDownload(latest)
+      } else {
+        updateInfo = {
+          available: true,
+          currentVersion,
+          latestVersion: latest.version,
+          downloadState: 'idle',
+          downloadProgress: 0,
+          error: undefined,
+        }
+        broadcastUpdateInfo()
+      }
+
+      return getUpdateInfo()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Check failed'
+      autoUpdateLog.error('Update check failed', error)
+      updateInfo = {
+        ...updateInfo,
+        currentVersion,
+        downloadState: 'error',
+        error: message,
+      }
+      broadcastUpdateInfo()
+      return getUpdateInfo()
+    } finally {
+      checkInFlight = null
+    }
+  })()
+
+  return checkInFlight
 }
 
 /**
- * Install the downloaded update and restart the app.
- * Calls electron-updater's quitAndInstall which handles:
- * - macOS: Extracts zip and swaps app bundle
- * - Windows: Runs NSIS installer silently
- * - Linux: Replaces AppImage file
- * Then relaunches the app automatically.
+ * Launch the downloaded installer/package and gracefully shut down Shiori when needed.
  */
 export async function installUpdate(): Promise<void> {
-  if (updateInfo.downloadState !== 'ready') {
+  // If user clicked install while available-but-not-downloaded, download first
+  if (updateInfo.downloadState !== 'ready' && resolvedUpdate) {
+    await startBackgroundDownload(resolvedUpdate)
+  }
+
+  if (updateInfo.downloadState !== 'ready' || !downloadedAssetPath || !fs.existsSync(downloadedAssetPath)) {
     throw new Error('No update ready to install')
   }
 
-  autoUpdateLog.info('Installing update and restarting...')
+  const assetPath = downloadedAssetPath
+  const lower = assetPath.toLowerCase()
+  autoUpdateLog.info(`Installing update from ${assetPath}...`)
 
   updateInfo = { ...updateInfo, downloadState: 'installing' }
   broadcastUpdateInfo()
-
-  // Clear dismissed version since user is explicitly updating
   clearDismissedUpdateVersion()
 
-  // Set flag to prevent force exit from breaking electron-updater's shutdown sequence
-  __isUpdating = true
+  // For archive/image formats (Windows portable ZIP, macOS DMG/ZIP, Linux AppImage):
+  // open the package directly or reveal it so the user can swap cleanly without losing running state.
+  if ((IS_WINDOWS && lower.endsWith('.zip')) || IS_MAC || IS_LINUX) {
+    if (IS_LINUX && lower.endsWith('.appimage')) {
+      try {
+        fs.chmodSync(assetPath, 0o755)
+      } catch { /* ignore */ }
+      shell.showItemInFolder(assetPath)
+    } else {
+      const openErr = await shell.openPath(assetPath)
+      if (openErr) {
+        shell.showItemInFolder(assetPath)
+      }
+    }
+    updateInfo = { ...updateInfo, downloadState: 'ready' }
+    broadcastUpdateInfo()
+    return
+  }
 
-  // Diagnostic correlation with before-quit's [update-flow] log. If these
-  // window counts diverge, electron-updater is destroying windows between
-  // here and before-quit firing — confirms the multi-window restore bug.
+  // Windows NSIS Setup .exe: flush app state cleanly, launch installer detached, then exit.
+  __isUpdating = true
   autoUpdateLog.info('installUpdate pre-quit', {
     electronWindowCount: BrowserWindow.getAllWindows().length,
     downloadState: updateInfo.downloadState,
     latestVersion: updateInfo.latestVersion,
   })
 
-  // Snapshot window state BEFORE quitAndInstall — electron-updater destroys
-  // BrowserWindows between this call and before-quit firing, so the regular
-  // before-quit save would clobber window-state.json with an empty array.
   try {
     beforeUpdateQuitHook?.()
   } catch (err) {
     autoUpdateLog.error('beforeUpdateQuit hook failed', err)
   }
 
-  // Run the app's quit cleanup (session flush, timers, lock release) BEFORE the
-  // installer hands off. This lets the before-quit handler skip its own
-  // preventDefault-based cleanup, so Squirrel.Mac's quit runs to a real exit and
-  // the update actually installs (#891).
   try {
     await beforeUpdateInstallHook?.()
   } catch (err) {
@@ -471,16 +400,21 @@ export async function installUpdate(): Promise<void> {
   }
 
   try {
-    // isSilent=false shows the installer UI on Windows if needed (fallback)
-    // isForceRunAfter=true ensures the app relaunches after install
-    autoUpdater.quitAndInstall(false, true)
+    const child = spawn(assetPath, [], {
+      detached: true,
+      stdio: 'ignore',
+    })
+    child.unref()
+    app.exit(0)
   } catch (error) {
     __isUpdating = false
-    autoUpdateLog.error('quitAndInstall failed', error)
-    updateInfo = { ...updateInfo, downloadState: 'error' }
+    autoUpdateLog.error('Failed to launch update installer', error)
+    updateInfo = {
+      ...updateInfo,
+      downloadState: 'error',
+      error: error instanceof Error ? error.message : 'Failed to launch installer',
+    }
     broadcastUpdateInfo()
-    // beforeUpdateInstallHook already tore the app down — recover via the
-    // registered relaunch hook instead of leaving a zombie process (#891).
     try {
       installQuitFailedHook?.()
     } catch (hookErr) {
@@ -490,9 +424,6 @@ export async function installUpdate(): Promise<void> {
   }
 }
 
-/**
- * Result of update check on launch
- */
 export interface UpdateOnLaunchResult {
   action: 'none' | 'skipped' | 'ready' | 'downloading'
   reason?: string
@@ -500,25 +431,23 @@ export interface UpdateOnLaunchResult {
 }
 
 /**
- * Check for updates on app launch.
- * - Checks immediately (no delay)
- * - Respects dismissed version (skips notification but allows manual check)
- * - Auto-downloads if update available
+ * Check for updates silently on app launch (packaged builds only so dev sessions stay quiet).
  */
 export async function checkForUpdatesOnLaunch(): Promise<UpdateOnLaunchResult> {
   if (!isAutoUpdateEnabled()) {
     return { action: 'none', reason: 'disabled' }
   }
+  if (!app.isPackaged) {
+    return { action: 'none', reason: 'development' }
+  }
 
   autoUpdateLog.info('Checking for updates on launch...')
-
   const info = await checkForUpdates({ autoDownload: true })
 
   if (!info.available) {
     return { action: 'none' }
   }
 
-  // Check if this version was dismissed by user
   const dismissedVersion = getDismissedUpdateVersion()
   if (dismissedVersion === info.latestVersion) {
     mainLog.info(`[auto-update] Update ${info.latestVersion} was dismissed, skipping notification`)
@@ -529,6 +458,5 @@ export async function checkForUpdatesOnLaunch(): Promise<UpdateOnLaunchResult> {
     return { action: 'ready', version: info.latestVersion }
   }
 
-  // Download in progress — will notify when ready via update-downloaded event
   return { action: 'downloading', version: info.latestVersion }
 }

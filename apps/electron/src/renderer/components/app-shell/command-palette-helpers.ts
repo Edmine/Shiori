@@ -52,3 +52,78 @@ export function filterGitChangedFiles(
     return pathMatch || oldPathMatch
   })
 }
+
+export interface PalettePageCandidate {
+  slug: string
+  name: string
+  description?: string
+}
+
+export function filterPalettePages<T extends PalettePageCandidate>(
+  pages: readonly T[],
+  query: string,
+  limit = 8,
+): T[] {
+  const q = query.trim().toLowerCase()
+  const matched = q
+    ? pages.filter((p) =>
+        p.name.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        (p.description?.toLowerCase().includes(q) ?? false),
+      )
+    : [...pages]
+  return matched.slice(0, limit)
+}
+
+export interface HighlightSegment {
+  text: string
+  match: boolean
+}
+
+/**
+ * Split a search snippet into plain + highlighted segments (case-insensitive).
+ */
+export function splitSnippetHighlight(snippet: string, query: string): HighlightSegment[] {
+  const cleanSnippet = snippet.replace(/\s+/g, ' ').trim()
+  const needle = query.trim()
+  if (!cleanSnippet) return []
+  if (!needle) return [{ text: cleanSnippet, match: false }]
+
+  const lowerSnippet = cleanSnippet.toLowerCase()
+  const lowerNeedle = needle.toLowerCase()
+  const segments: HighlightSegment[] = []
+  let cursor = 0
+
+  while (cursor < cleanSnippet.length) {
+    const idx = lowerSnippet.indexOf(lowerNeedle, cursor)
+    if (idx === -1) {
+      segments.push({ text: cleanSnippet.slice(cursor), match: false })
+      break
+    }
+    if (idx > cursor) {
+      segments.push({ text: cleanSnippet.slice(cursor, idx), match: false })
+    }
+    segments.push({ text: cleanSnippet.slice(idx, idx + needle.length), match: true })
+    cursor = idx + needle.length
+  }
+
+  return segments
+}
+
+/**
+ * Format a matched historical snippet as a clean Markdown blockquote ready to
+ * insert into the active session's composer.
+ */
+export function formatPaletteQuoteForDraft(params: {
+  sessionTitle: string
+  snippet: string
+}): string {
+  const title = params.sessionTitle.trim() || 'Earlier session'
+  const cleaned = params.snippet.replace(/\r\n/g, '\n').trim()
+  if (!cleaned) return ''
+  const quotedLines = cleaned
+    .split('\n')
+    .map((line) => `> ${line}`)
+    .join('\n')
+  return `> **[${title}]**\n${quotedLines}`
+}

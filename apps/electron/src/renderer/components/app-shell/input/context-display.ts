@@ -5,6 +5,10 @@ export interface ContextStatus {
   isCompacting?: boolean
   /** Legacy input count; an estimate of occupancy, not a compaction policy. */
   inputTokens?: number
+  /** Real provider-reported cached input tokens read in this session. */
+  cacheReadTokens?: number
+  /** Real provider-reported cache write tokens in this session. */
+  cacheCreationTokens?: number
   contextWindow?: number
   contextUsage?: ContextUsageSnapshot
 }
@@ -26,6 +30,11 @@ export function getContextDisplay(status?: ContextStatus, modelContextWindow?: n
   const percent = usedTokens !== null && limitTokens !== null
     ? Math.round(usedTokens / limitTokens * 100)
     : null
+  const totalInputTokens = validCount(status?.inputTokens)
+  const cacheReadTokens = validCount(status?.cacheReadTokens)
+  const cacheHitPercent = totalInputTokens !== null && totalInputTokens > 0 && cacheReadTokens !== null && cacheReadTokens > 0
+    ? Math.min(100, Math.round((cacheReadTokens / totalInputTokens) * 100))
+    : null
   return {
     visible: !!snapshot || usedTokens !== null,
     usedTokens,
@@ -37,6 +46,8 @@ export function getContextDisplay(status?: ContextStatus, modelContextWindow?: n
     canCompact: snapshot?.canCompact === true,
     showWarning: percent !== null && percent >= 80 && !isStale && !status?.isCompacting,
     optimization: snapshot?.optimization,
+    cacheReadTokens,
+    cacheHitPercent,
   }
 }
 
@@ -54,6 +65,9 @@ export function getContextDisplayLabels(display: ReturnType<typeof getContextDis
         : t('chat.tokensUsed', { displayCount: formatTokenCount(display.usedTokens) }),
     percent: display.percent !== null ? t('chat.contextUsage.percentUsed', { percent: display.percent }) : '',
     qualifier: [display.isEstimate && t('chat.contextUsage.estimated'), display.isStale && t('chat.contextUsage.stale')].filter(Boolean).join(' · '),
+    cacheHit: display.cacheHitPercent !== null && display.cacheReadTokens !== null
+      ? t('chat.contextUsage.cacheHit', { percent: display.cacheHitPercent, saved: formatTokenCount(display.cacheReadTokens) })
+      : '',
     optimizationSaved: opt && opt.savedTokens > 0
       ? t('chat.contextUsage.smartSaved', { saved: formatTokenCount(opt.savedTokens), count: opt.foldedItems })
       : '',

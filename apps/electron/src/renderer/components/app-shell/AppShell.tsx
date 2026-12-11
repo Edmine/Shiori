@@ -3225,6 +3225,7 @@ function AppShellContent({
         }))}
         workspaces={workspaces}
         activeWorkspaceId={activeWorkspaceId}
+        activeSessionId={focusedSessionId ?? session.selected}
         hasActiveSession={Boolean(focusedSessionId ?? session.selected)}
         isDark={resolvedMode === 'dark'}
         onNewChat={() => handleNewChat()}
@@ -3236,6 +3237,7 @@ function AppShellContent({
           }
           focusChatInputForSession(targetSessionId)
         }}
+        onOpenPage={(slug) => navigate(routes.view.pages(slug), { newPanel: true })}
         onSelectWorkspace={onSelectWorkspace}
         onToggleTheme={() => setMode(resolvedMode === 'dark' ? 'light' : 'dark')}
         onToggleSidebar={() => setIsSidebarVisible((visible) => !visible)}
