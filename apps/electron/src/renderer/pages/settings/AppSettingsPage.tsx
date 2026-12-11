@@ -320,27 +320,45 @@ export default function AppSettingsPage() {
           </SettingsRow>
           {isElectron && (
             <SettingsRow
-              label={t("settings.about.releases", "版本发布")}
-              description={t("settings.about.releasesDesc", "Shiori 已断开上游自动更新源，可在 GitHub Releases 获取新版本。")}
+              label={t("settings.about.updates", "软件更新")}
+              description={
+                updateChecker.updateInfo?.downloadState === 'error' && updateChecker.updateInfo.error
+                  ? updateChecker.updateInfo.error
+                  : t("settings.about.updatesDesc", "自动检测 Edmine/Shiori GitHub Releases 并通过 SHA-256 校验安装包。")
+              }
             >
-              <Button
-                variant="secondary"
-                size="md"
-                onClick={() => window.electronAPI.openUrl('https://github.com/Edmine/Shiori/releases')}
-              >
-                {t("settings.about.openReleases", "查看 Releases")}
-              </Button>
-            </SettingsRow>
-          )}
-          {isElectron && updateChecker.isReadyToInstall && updateChecker.updateInfo?.latestVersion && (
-            <SettingsRow label={t("settings.about.updateReady")}>
-              <Button
-                variant="primary"
-                size="md"
-                onClick={updateChecker.installUpdate}
-              >
-                {t("settings.about.restartToUpdate", { version: updateChecker.updateInfo.latestVersion })}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="md"
+                  onClick={() => window.electronAPI.openUrl('https://github.com/Edmine/Shiori/releases')}
+                >
+                  {t("settings.about.openReleases", "Releases")}
+                </Button>
+                {updateChecker.isReadyToInstall && updateChecker.updateInfo?.latestVersion ? (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    onClick={updateChecker.installUpdate}
+                  >
+                    {t("settings.about.restartToUpdate", { version: updateChecker.updateInfo.latestVersion })}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    disabled={updateChecker.isChecking || updateChecker.isDownloading}
+                    onClick={() => void updateChecker.checkForUpdates()}
+                  >
+                    {(updateChecker.isChecking || updateChecker.isDownloading) && <Spinner />}
+                    {updateChecker.isChecking
+                      ? t("settings.about.checkingForUpdates", "正在检查…")
+                      : updateChecker.isDownloading && updateChecker.updateInfo?.latestVersion
+                        ? t("settings.about.downloading", { version: updateChecker.updateInfo.latestVersion, percent: updateChecker.downloadProgress })
+                        : t("settings.about.checkForUpdates", "检查更新")}
+                  </Button>
+                )}
+              </div>
             </SettingsRow>
           )}
         </SettingsCard>

@@ -19,6 +19,8 @@ interface UseUpdateCheckerResult {
   updateInfo: UpdateInfo | null
   /** Whether an update is available */
   updateAvailable: boolean
+  /** Whether a manual update check is currently in progress */
+  isChecking: boolean
   /** Whether update is currently downloading */
   isDownloading: boolean
   /** Whether update is ready to install */
@@ -37,6 +39,7 @@ const UPDATE_TOAST_ID = 'update-available'
 export function useUpdateChecker(): UseUpdateCheckerResult {
   const { t } = useTranslation()
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [isChecking, setIsChecking] = useState(false)
   // Track if we've shown the toast for this version to avoid duplicates
   const shownToastVersionRef = useRef<string | null>(null)
 
@@ -122,31 +125,46 @@ export function useUpdateChecker(): UseUpdateCheckerResult {
 
   // Check for updates manually
   const checkForUpdates = useCallback(async () => {
+    if (isChecking) return
+    setIsChecking(true)
     try {
       const info = await window.electronAPI.checkForUpdates()
       setUpdateInfo(info)
 
-      if (!info.available) {
+      if (info.downloadState === 'error') {
+        toast.error(t('toast.failedToCheckUpdates'), {
+          description: info.error || 'Unknown error',
+        })
+      } else if (!info.available) {
         toast.success(t('toast.upToDate'), {
           description: t('toast.versionIsLatest', { version: info.currentVersion }),
           duration: 3000,
         })
       } else if (info.downloadState === 'ready' && info.latestVersion) {
         // If already ready, show toast (clear any previous dismissal since user explicitly checked)
-        shownToastVersionRef.current = null // Reset so toast can show again
+        shownToastVersionRef.current = null
         showUpdateToast(info.latestVersion, installUpdate)
+      } else if (info.downloadState === 'downloading' && info.latestVersion) {
+        // Reset dedupe ref so the "ready to install" toast fires once download finishes
+        shownToastVersionRef.current = null
+        toast.info(t('toast.downloadingUpdate', { version: info.latestVersion }), {
+          duration: 4000,
+        })
       }
     } catch (error) {
       console.error('[useUpdateChecker] Check failed:', error)
       toast.error(t('toast.failedToCheckUpdates'), {
         description: error instanceof Error ? error.message : 'Unknown error',
       })
+    } finally {
+      setIsChecking(false)
     }
-  }, [showUpdateToast, installUpdate])
+  }, [isChecking, showUpdateToast, installUpdate, t])
 
   return {
     updateInfo,
     updateAvailable: updateInfo?.available ?? false,
+    isChecking,
     isDownloading: updateInfo?.downloadState === 'downloading',
     isReadyToInstall: updateInfo?.downloadState === 'ready',
     downloadProgress: updateInfo?.downloadProgress ?? 0,

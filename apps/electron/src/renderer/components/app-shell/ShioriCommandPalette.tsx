@@ -269,7 +269,8 @@ export function ShioriCommandPalette({
                 return (
                   <CommandItem
                     key={`msg-hit-${result.sessionId}`}
-                    value={`${searchQuery} ${title} ${firstSnippet} ${result.sessionId}`}
+                    value={`msg-hit-${result.sessionId} ${title}`}
+                    keywords={[searchQuery, title, firstSnippet]}
                     onSelect={() => runAndClose(() => onSelectSession(result.sessionId))}
                     className="items-start py-2"
                   >
