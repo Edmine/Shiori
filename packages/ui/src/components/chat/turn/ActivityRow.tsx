@@ -4,7 +4,7 @@ import { Check, MessageSquareText } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { Spinner } from '../../ui/LoadingIndicator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../tooltip'
-import type { ActivityItem, TurnDisplayMode } from '../TurnCard'
+import type { ActivityItem } from '../TurnCard'
 import { formatDuration } from '../turn-utils'
 import { ResultGlyph, ToolIcon } from './ActivityIcons'
 import {
@@ -31,8 +31,8 @@ export interface ActivityRowProps {
   isLastChild?: boolean
   /** Session folder path for stripping from file paths in tool display */
   sessionFolderPath?: string
-  /** Display mode: 'concise' (action + intent only), 'informative' (balanced), 'detailed' (all params/slugs) */
-  displayMode?: TurnDisplayMode
+  /** Display mode: 'detailed' shows all info, 'informative' hides MCP/API names and params */
+  displayMode?: 'informative' | 'detailed'
   /** Classes for the row wrapper (insert animation) */
   className?: string
   style?: React.CSSProperties
@@ -158,7 +158,7 @@ export function ActivityRow({
   const isComplete = activity.status === 'completed' || activity.status === 'error'
   const isError = activity.status === 'error'
   const isBackgrounded = activity.status === 'backgrounded'
-  const showFileFacts = displayMode !== 'concise' && !isMcpOrApiTool && !isBackgrounded
+  const showFileFacts = !isMcpOrApiTool && !isBackgrounded
   const fileName = showFileFacts ? getActivityFileName(activity, !!diffStats) : undefined
 
   // For backgrounded tasks, show task/shell ID and elapsed time

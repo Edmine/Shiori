@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ArrowUpRight, ChevronRight } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { SPRING, TWEEN } from '../../../motion/presets'
-import type { ActivityItem, TurnDisplayMode } from '../TurnCard'
+import type { ActivityItem } from '../TurnCard'
 import { formatDuration, formatTokens, type ActivityGroup } from '../turn-utils'
 import { ActivityStatusIcon } from './ActivityIcons'
 import { ActivityRow } from './ActivityRow'
@@ -33,7 +33,7 @@ interface ActivityGroupRowProps {
   /** Session folder path for stripping from file paths in tool display */
   sessionFolderPath?: string
   /** Display mode: 'detailed' shows all info, 'informative' hides MCP/API names and params */
-  displayMode?: TurnDisplayMode
+  displayMode?: 'informative' | 'detailed'
   /** Animate rows created after the card mounted */
   animateInserts: boolean
   /** Wrapper classes/style (insert animation from the parent list) */

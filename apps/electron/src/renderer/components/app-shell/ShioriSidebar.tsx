@@ -198,28 +198,31 @@ export function ShioriSidebar({
         </div>
 
         <div className="titlebar-no-drag flex items-center gap-0.5 shrink-0">
-          {isSessionListShown && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  onClick={onToggleSearch}
-                  aria-label={t('common.search')}
-                  aria-pressed={searchActive}
-                  className={cn(
-                    'inline-grid place-items-center size-7 shrink-0 rounded-md transition-colors duration-micro cursor-pointer',
-                    'focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:-outline-offset-2',
-                    searchActive
-                      ? 'bg-accent-tint text-accent'
-                      : 'text-tertiary hover:bg-fill-hover hover:text-foreground',
-                  )}
-                >
-                  <Search className="size-3.5" />
-                </button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{t('common.search')}</TooltipContent>
-            </Tooltip>
-          )}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={onOpenCommandPalette ?? onToggleSearch}
+                aria-label={t('common.search')}
+                aria-pressed={!onOpenCommandPalette && searchActive}
+                className={cn(
+                  'inline-grid place-items-center size-7 shrink-0 rounded-md transition-colors duration-micro cursor-pointer',
+                  'focus-visible:outline-2 focus-visible:outline-focus-ring focus-visible:-outline-offset-2',
+                  !onOpenCommandPalette && searchActive
+                    ? 'bg-accent-tint text-accent'
+                    : 'text-tertiary hover:bg-fill-hover hover:text-foreground',
+                )}
+              >
+                <Search className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              <span>{t('common.search')}</span>
+              {onOpenCommandPalette && commandPaletteHotkey && (
+                <span className="ml-1.5 text-tertiary">{commandPaletteHotkey}</span>
+              )}
+            </TooltipContent>
+          </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>

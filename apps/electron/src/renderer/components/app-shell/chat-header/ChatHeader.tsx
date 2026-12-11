@@ -18,7 +18,7 @@ import type { GitStatusSummary } from '@craft-agent/shared/protocol'
 import { PanelHeaderCenterButton } from '@/components/ui/PanelHeaderCenterButton'
 import { RenameDialog } from '@/components/ui/rename-dialog'
 import { DropdownMenu, DropdownMenuTrigger, StyledDropdownMenuContent } from '@/components/ui/styled-dropdown'
-import { useAppShellContext } from '@/context/AppShellContext'
+import { useAppShellContext, useSession } from '@/context/AppShellContext'
 import type { SessionMeta } from '@/atoms/sessions'
 import { routes } from '@/lib/navigate'
 import { useOpenTaskEditor } from '@/hooks/useOpenTaskEditor'
@@ -29,6 +29,8 @@ import { BrowserTabStrip } from '../../browser/BrowserTabStrip'
 import { SessionMenu } from '../SessionMenu'
 import { CompactSessionMenu } from '../CompactSessionMenu'
 import { SessionInfoPopover } from '../SessionInfoPopover'
+import { ContextUsageChip } from '../input/ContextUsageChip'
+import { getContextDisplay, getContextDisplayLabels } from '../input/context-display'
 import { deriveSelectionFlags } from '../input/use-working-directory-state'
 import { ChatHeaderStatusButton } from './ChatHeaderStatusButton'
 import { ChatHeaderLabels } from './ChatHeaderLabels'
@@ -75,6 +77,8 @@ export interface ChatHeaderProps {
   isDiffPanelOpen?: boolean
   /** Toggle the right-hand Git Diff review drawer */
   onToggleDiffPanel?: () => void
+  /** Optional manual /compact trigger tucked inside the context status popover footer */
+  onCompactContext?: () => void
 }
 
 type DrawerState = { open: boolean; view: 'root' | 'status' }
@@ -136,8 +140,25 @@ export const ChatHeader = React.memo(function ChatHeader({
   gitStatus,
   isDiffPanelOpen = false,
   onToggleDiffPanel,
+  onCompactContext,
 }: ChatHeaderProps) {
   const { t } = useTranslation()
+  const activeSession = useSession(sessionId)
+  const headerContextDisplay = React.useMemo(
+    () => getContextDisplay({
+      isCompacting: activeSession?.currentStatus?.statusType === 'compacting',
+      inputTokens: activeSession?.tokenUsage?.inputTokens,
+      cacheReadTokens: activeSession?.tokenUsage?.cacheReadTokens,
+      cacheCreationTokens: activeSession?.tokenUsage?.cacheCreationTokens,
+      contextWindow: activeSession?.tokenUsage?.contextWindow,
+      contextUsage: activeSession?.tokenUsage?.contextUsage,
+    }),
+    [activeSession?.currentStatus?.statusType, activeSession?.tokenUsage],
+  )
+  const headerContextLabels = React.useMemo(
+    () => getContextDisplayLabels(headerContextDisplay, t),
+    [headerContextDisplay, t],
+  )
   const {
     isCompactMode,
     leadingAction,
@@ -410,6 +431,17 @@ export const ChatHeader = React.memo(function ChatHeader({
               : t('gitDiff.headerTooltipClean', { defaultValue: '查看 Git 改动面板' })}
           </TooltipContent>
         </Tooltip>
+      )}
+      {item && !compact && (
+        <ContextUsageChip
+          display={headerContextDisplay}
+          labels={headerContextLabels}
+          isProcessing={Boolean(activeSession?.isProcessing)}
+          isCompacting={activeSession?.currentStatus?.statusType === 'compacting'}
+          onCompact={onCompactContext}
+          side="bottom"
+          align="end"
+        />
       )}
       {item && !compact && onToggleFilesPanel && (
         <PanelHeaderCenterButton

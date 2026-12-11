@@ -1,10 +1,8 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { useEffect, useState, useMemo, useCallback } from "react"
-import { useAtom } from "jotai"
 import { Bot, Info } from "lucide-react"
 import { toast } from "sonner"
-import { turnDisplayModeAtom } from "@/atoms/turn-density"
 import { SHIORI_INSERT_DRAFT_TEXT_EVENT } from "./ShioriCommandPalette"
 
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -903,8 +901,6 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     onSendMessage(runCommandMessage(command))
   }, [onSendMessage])
 
-  const [turnDisplayMode, setTurnDisplayMode] = useAtom(turnDisplayModeAtom)
-
   // Listen for "Quote into current chat" events dispatched from ShioriCommandPalette
   useEffect(() => {
     if (!session) return
@@ -1684,8 +1680,6 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         onOpenFile={onOpenFile}
                         onOpenUrl={onOpenUrl}
                         isLastResponse={isLastResponse}
-                        displayMode={turnDisplayMode}
-                        onDisplayModeChange={setTurnDisplayMode}
                         compactMode={compactMode}
                         sendMessageKey={sendMessageKey}
                         openAnnotationRequest={openAnnotationRequest}
