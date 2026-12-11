@@ -22,6 +22,31 @@ export function buildConversationSummaryTranscript(
   return transcript.slice(0, maxTranscriptChars);
 }
 
+/**
+ * Structured 6-slot anti-amnesia guidance appended to bare `/compact` commands
+ * on Claude sessions so compaction preserves user constraints, rejected paths,
+ * exact file paths, errors, and next steps instead of loose prose.
+ */
+export const CLAUDE_COMPACT_STRUCTURED_INSTRUCTIONS =
+  'Structure the summary into 6 concise sections: ' +
+  '(1) Immutable Constraints & User Goal (never drop explicit requirements/preferences), ' +
+  '(2) Key Decisions & Rejected Approaches (prevent retrying discarded paths), ' +
+  '(3) Active Files & Code State (exact file paths and key symbols), ' +
+  '(4) Progress & Completed Work, ' +
+  '(5) Observed Errors & Root Causes, ' +
+  '(6) Next Steps & Open Questions.';
+
+/**
+ * Enrich a bare `/compact` slash command with structured anti-amnesia instructions.
+ * Leaves `/compact <custom user instructions>` and non-compact commands untouched.
+ */
+export function enrichSlashCompactCommand(trimmedMessage: string): string {
+  if (/^\/compact$/i.test(trimmedMessage)) {
+    return `/compact ${CLAUDE_COMPACT_STRUCTURED_INSTRUCTIONS}`;
+  }
+  return trimmedMessage;
+}
+
 export function buildConversationSummaryPrompt(messages: RecoveryMessage[]): string | null {
   if (messages.length === 0) return null;
 
@@ -30,7 +55,8 @@ export function buildConversationSummaryPrompt(messages: RecoveryMessage[]): str
 
   return (
     'Summarize this conversation concisely. Preserve: key decisions, ongoing tasks, ' +
-    `technical context, and the user's current goal. Be specific, not generic.\n\n${transcript}`
+    `technical context, and the user's current goal. Be specific, not generic.\n` +
+    `${CLAUDE_COMPACT_STRUCTURED_INSTRUCTIONS}\n\n${transcript}`
   );
 }
 

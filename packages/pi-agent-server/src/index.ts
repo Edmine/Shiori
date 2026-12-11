@@ -104,6 +104,9 @@ import {
   createSystemPromptOverride,
   type SystemPromptOverride,
 } from './system-prompt-override.ts';
+import type { ContextOptimizationSummary } from '@craft-agent/core/types';
+import { createContextOptimizer, type ContextOptimizer } from './context-optimizer.ts';
+import { createSmartCompaction, type SmartCompaction } from './smart-compaction.ts';
 import { readContextUsage, deferContextUsage } from './context-usage.ts';
 import { waitForCompaction, MANUAL_COMPACT_WAIT_MS, PROMPT_COMPACT_WAIT_MS } from './compaction-wait.ts';
 import type { PiCompactResult, PiContextUsagePayload, PiLargeResultGateRequest, PiLargeResultGateResponse } from '../../shared/src/agent/backend/pi/protocol.ts';
@@ -273,6 +276,30 @@ let piSession: AgentSession | null = null;
 // Forces Craft's system prompt onto piSession (see system-prompt-override.ts);
 // recreated together with the session.
 let piSessionPromptOverride: SystemPromptOverride | null = null;
+let piSessionContextOptimizer: ContextOptimizer | null = null;
+let piSessionSmartCompaction: SmartCompaction | null = null;
+
+function readCurrentContextOptimization(): ContextOptimizationSummary | undefined {
+  const opt = piSessionContextOptimizer?.getStats();
+  const sc = piSessionSmartCompaction?.getStats();
+  const shadowReady = piSessionSmartCompaction?.isShadowReady() ?? false;
+  const savedTokens = opt?.activeSavedTokens ?? 0;
+  const foldedItems =
+    (opt?.strippedVolatileMessages ?? 0) +
+    (opt?.foldedSupersededReads ?? 0) +
+    (opt?.foldedAgedOutputs ?? 0) +
+    (opt?.omittedOldImages ?? 0);
+  const fastCompactions = sc?.handledCompactions ?? 0;
+  if (savedTokens === 0 && foldedItems === 0 && !shadowReady && fastCompactions === 0) {
+    return undefined;
+  }
+  return {
+    savedTokens,
+    foldedItems,
+    shadowReady,
+    ...(fastCompactions > 0 ? { fastCompactions } : {}),
+  };
+}
 // A stop must also cancel a manual compact still waiting for auto-compaction.
 let compactionEpoch = 0;
 let piModelRegistry: PiModelRegistry | null = null;
@@ -772,20 +799,43 @@ async function ensureSession(): Promise<AgentSession> {
   }
 
   // Craft's system prompt is forced through a before_agent_start extension
-  // registered on the resource loader (see system-prompt-override.ts). The
-  // loader otherwise mirrors the one createAgentSession would build itself.
+  // registered on the resource loader (see system-prompt-override.ts). On top of
+  // that, Shiori mounts its L0/L1 context optimizer (epoch-batched stale-block
+  // stripping & tool-output decay) and L2 smart compaction (fast mini-model
+  // structured summary + background shadow pre-warming with native fallback).
   const systemPromptOverride = createSystemPromptOverride();
+  const contextOptimizer = createContextOptimizer({
+    getContextWindow: () => piSession?.agent.state.model?.contextWindow,
+    log: debugLog,
+  });
+  const smartCompaction = createSmartCompaction({
+    runFastSummary: runMiniCompletion,
+    getSessionAccess: () => {
+      if (!piSession) return undefined;
+      const activeSession = piSession;
+      return {
+        getBranch: () => activeSession.sessionManager.getBranch(),
+        getContextUsage: () => activeSession.getContextUsage(),
+        getCompactionSettings: () => activeSession.settingsManager.getCompactionSettings(activeSession.model),
+      };
+    },
+    log: debugLog,
+  });
+
   sessionOptions.resourceLoader = await createCraftResourceLoader({
     cwd,
     agentDir,
     settingsManager,
     systemPromptOverride,
+    extraExtensions: [contextOptimizer.extension, smartCompaction.extension],
   });
 
   // Create the session — tools flow through customTools + allowlist (see comment above).
   const { session } = await createAgentSession(sessionOptions);
   piSession = session;
   piSessionPromptOverride = systemPromptOverride;
+  piSessionContextOptimizer = contextOptimizer;
+  piSessionSmartCompaction = smartCompaction;
 
   toolsChanged = false;
   debugLog(`Created Pi session: ${session.sessionId} (${wrappedAll.length} tools)`);
@@ -1247,9 +1297,14 @@ function handleSessionEvent(event: AgentSessionEvent): void {
     if (msg?.role === 'assistant' && piSession) {
       // The SDK's post-compaction usage gate reads the journal, which is only
       // appended after this callback returns. Defer rather than report an old count.
-      deferContextUsage(piSession, () => piSession, (payload) => {
-        send({ type: 'event', event: { type: 'context_usage', ...payload } });
-      });
+      deferContextUsage(
+        piSession,
+        () => piSession,
+        (payload) => {
+          send({ type: 'event', event: { type: 'context_usage', ...payload } });
+        },
+        readCurrentContextOptimization,
+      );
       // CRITICAL: do NOT read `getLeafId()` here.
       //
       // The Pi SDK fires `message_end` synchronously BEFORE calling
@@ -1359,7 +1414,7 @@ function handleSessionEvent(event: AgentSessionEvent): void {
   // These boundaries already have committed SDK history; keep metadata inline
   // so agent_end cannot close the host queue before occupancy reaches it.
   if (piSession && (event.type === 'turn_end' || event.type === 'agent_end' || event.type === 'compaction_end')) {
-    forwardedEvent = { ...forwardedEvent, ...readContextUsage(piSession) };
+    forwardedEvent = { ...forwardedEvent, ...readContextUsage(piSession, readCurrentContextOptimization) };
   }
 
   // Forward all events to main process
@@ -1640,7 +1695,7 @@ async function handleCompact(msg: Extract<InboundMessage, { type: 'compact' }>):
         firstKeptEntryId: result.firstKeptEntryId,
         tokensBefore: result.tokensBefore,
         estimatedTokensAfter: result.estimatedTokensAfter,
-        ...readContextUsage(session),
+        ...readContextUsage(session, readCurrentContextOptimization),
       },
     });
   } catch (error) {

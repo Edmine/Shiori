@@ -1,8 +1,10 @@
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { useEffect, useState, useMemo, useCallback } from "react"
+import { useAtom } from "jotai"
 import { Bot, Info } from "lucide-react"
 import { toast } from "sonner"
+import { turnDisplayModeAtom } from "@/atoms/turn-density"
 
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { cn } from "@/lib/utils"
@@ -31,6 +33,7 @@ import {
   InteractiveUiProvider,
   formatInteractiveUiActionMessage,
   type InteractiveUiActionPayload,
+  type InteractiveUiPersistPayload,
 } from "@craft-agent/ui"
 import { useFocusZone } from "@/hooks/keyboard"
 import { useTheme } from "@/hooks/useTheme"
@@ -899,6 +902,37 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     onSendMessage(runCommandMessage(command))
   }, [onSendMessage])
 
+  const [turnDisplayMode, setTurnDisplayMode] = useAtom(turnDisplayModeAtom)
+
+  const persistWidgetAsPage = useCallback(async (payload: InteractiveUiPersistPayload): Promise<{ slug: string; name: string } | null> => {
+    if (!session) return null
+    const workspaceId = session.workspaceId
+    const pageName = (payload.title || '').trim() || t('preview.interactiveUi', 'Interactive View')
+    try {
+      if (payload.existingSlug) {
+        try {
+          const updated = await window.electronAPI.setPageContent(workspaceId, payload.existingSlug, payload.html)
+          return { slug: updated.slug, name: updated.name }
+        } catch {
+          // Existing page may have been deleted; fall through to create a fresh one
+        }
+      }
+      const created = await window.electronAPI.createPage(workspaceId, {
+        name: pageName,
+        description: session.name ? `Saved from "${session.name}"` : 'Saved from Shiori interactive canvas',
+        kind: 'interactive',
+        content: payload.html,
+        ...(session.projectId ? { projectId: session.projectId } : {}),
+      })
+      return { slug: created.slug, name: created.name }
+    } catch (error) {
+      toast.error(t('toast.pageCreateFailed'), {
+        description: error instanceof Error ? error.message : String(error),
+      })
+      return null
+    }
+  }, [session, t])
+
   const interactiveUiContextValue = useMemo(() => {
     if (!session) return null
     return {
@@ -908,8 +942,27 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
           onSendMessage(message)
         }
       },
+      onSaveAsPage: async (payload: InteractiveUiPersistPayload) => {
+        const saved = await persistWidgetAsPage(payload)
+        if (saved) {
+          toast.success(t('preview.interactiveUiSavedToast', { name: saved.name }), {
+            action: {
+              label: t('common.open', 'Open'),
+              onClick: () => navigate(routes.view.pages(saved.slug), { newPanel: true }),
+            },
+          })
+        }
+        return saved
+      },
+      onPinToPanel: async (payload: InteractiveUiPersistPayload) => {
+        const saved = await persistWidgetAsPage(payload)
+        if (saved) {
+          navigate(routes.view.pages(saved.slug), { newPanel: true })
+        }
+        return saved
+      },
     }
-  }, [session, onSendMessage])
+  }, [session, onSendMessage, persistWidgetAsPage, navigate, t])
 
   // New-chat starter prompts (design spec §7.8): use custom starters from workspace config when
   // defined (capped at 3), otherwise fall back to source-based auto-generation.
@@ -1615,6 +1668,8 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         onOpenFile={onOpenFile}
                         onOpenUrl={onOpenUrl}
                         isLastResponse={isLastResponse}
+                        displayMode={turnDisplayMode}
+                        onDisplayModeChange={setTurnDisplayMode}
                         compactMode={compactMode}
                         sendMessageKey={sendMessageKey}
                         openAnnotationRequest={openAnnotationRequest}

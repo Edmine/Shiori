@@ -240,6 +240,20 @@ describe('estimateTokensDensityAware', () => {
         'See https://example.com/abc123 for details. ').repeat(400);
     expect(estimateTokensDensityAware(text)).toBe(estimateTokens(text));
   });
+
+  test('escalates estimate accurately for Chinese / CJK text', () => {
+    // 10,000 Chinese chars: chars/4 would wildly underestimate as 2,500 tokens,
+    // whereas real tokenizers spend ~1.2–1.8 tokens per CJK char (~15,000).
+    const chinese = '春风十里扬州路卷上珠帘总不如'.repeat(715).slice(0, 10_000);
+    expect(estimateTokens(chinese)).toBe(2_500);
+    expect(estimateTokensDensityAware(chinese)).toBe(15_000);
+  });
+
+  test('weights mixed Chinese and English text proportionally', () => {
+    // 400 ASCII chars (100 tokens) + 200 CJK chars (300 tokens) = 400 tokens.
+    const mixed = 'a'.repeat(400) + '汉'.repeat(200);
+    expect(estimateTokensDensityAware(mixed)).toBe(400);
+  });
 });
 
 // ============================================================

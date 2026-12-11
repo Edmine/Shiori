@@ -55,12 +55,16 @@ export async function createCraftResourceLoader(options: {
   agentDir: string;
   settingsManager: SettingsManager;
   systemPromptOverride: SystemPromptOverride;
+  extraExtensions?: InlineExtension[];
 }): Promise<DefaultResourceLoader> {
   const loader = new DefaultResourceLoader({
     cwd: options.cwd,
     agentDir: options.agentDir,
     settingsManager: options.settingsManager,
-    extensionFactories: [options.systemPromptOverride.extension],
+    extensionFactories: [
+      options.systemPromptOverride.extension,
+      ...(options.extraExtensions ?? []),
+    ],
   });
   await loader.reload();
   return loader;

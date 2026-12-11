@@ -58,4 +58,27 @@ describe('context occupancy snapshots', () => {
     expect(contextFromPi({ tokens: 12, contextWindow: 200_000 }, { enabled: false, reserveTokens: 16_384 })).toMatchObject({ limitTokens: 200_000, limitKind: 'context', canCompact: true });
     expect(contextFromPi({ tokens: 12, contextWindow: 100 }, { enabled: true, reserveTokens: 200 })?.limitTokens).toBeUndefined();
   });
+
+  it('attaches non-empty smart optimization telemetry and omits zero-only payloads', () => {
+    const withOpt = contextFromPi(
+      { tokens: 80_000, contextWindow: 200_000 },
+      { enabled: true, reserveTokens: 16_384 },
+      undefined,
+      { savedTokens: 14_200, foldedItems: 6, shadowReady: true, fastCompactions: 1 },
+    );
+    expect(withOpt?.optimization).toEqual({
+      savedTokens: 14_200,
+      foldedItems: 6,
+      shadowReady: true,
+      fastCompactions: 1,
+    });
+
+    const emptyOpt = contextFromPi(
+      { tokens: 10_000, contextWindow: 200_000 },
+      { enabled: true, reserveTokens: 16_384 },
+      undefined,
+      { savedTokens: 0, foldedItems: 0, shadowReady: false },
+    );
+    expect(emptyOpt?.optimization).toBeUndefined();
+  });
 });

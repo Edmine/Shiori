@@ -67,10 +67,16 @@ export function ContextUsageChip({ display, labels, isProcessing, showMeter = tr
           {display.percent}%
         </button>
       </TooltipTrigger>
-      <TooltipContent side="top" className="max-w-[260px]">
+      <TooltipContent side="top" className="max-w-[280px]">
         <div className="space-y-0.5">
           <div>{labels.window}: {labels.usage}</div>
           {labels.qualifier && <div className="text-tertiary">{labels.qualifier}</div>}
+          {labels.optimizationSaved && (
+            <div className="text-success">{labels.optimizationSaved}</div>
+          )}
+          {labels.shadowReady && (
+            <div className="text-info">{labels.shadowReady}</div>
+          )}
           {display.canCompact && (
             <div>{isProcessing ? t('chat.contextUsage.waitToCompact') : t('chat.contextUsage.compact')}</div>
           )}

@@ -95,28 +95,46 @@ const BASE64_DENSITY_THRESHOLD = 0.70;
 const BASE64_CHARS_PER_TOKEN = 1.5;
 
 /**
- * Density-aware token estimate. Mirrors {@link estimateTokens} for normal
- * text but corrects for base64-heavy content (email MIME bodies, JSON with
- * embedded binary, dumped certs, etc.) where the 4-chars/token heuristic
- * underestimates by ~2.5x.
+ * Effective tokens-per-character for CJK ideographs, kana, hangul, and
+ * fullwidth punctuation. Real BPE tokenizers (Claude, GPT, DeepSeek, Qwen)
+ * typically spend ~1.2–1.8 tokens per CJK character rather than 0.25.
+ */
+const CJK_TOKENS_PER_CHAR = 1.5;
+
+/** Matches CJK Unified Ideographs, Extension A, Hiragana/Katakana, Hangul, CJK symbols & fullwidth forms. */
+const CJK_CHAR_REGEX = /[\u3000-\u303F\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF]/g;
+
+/**
+ * Density-aware token estimate. Mirrors {@link estimateTokens} for plain
+ * ASCII/English text, while correcting for two cases where the 4-chars/token
+ * heuristic severely underestimates:
  *
- * Trigger conditions (all must hold):
- *  - text length ≥ {@link DENSITY_AWARE_MIN_LENGTH}
- *  - ≥ {@link BASE64_DENSITY_THRESHOLD} of chars are inside unbroken
- *    base64-charset runs of length ≥ {@link BASE64_RUN_MIN}
- *
- * When triggered, returns `text.length / 1.5` instead of `text.length / 4`.
+ * 1. Base64-heavy content (email MIME bodies, embedded binaries, certs):
+ *    when text length ≥ {@link DENSITY_AWARE_MIN_LENGTH} and ≥ 70% of chars
+ *    live in unbroken base64 runs (≥ 60 chars), estimates at `length / 1.5`.
+ * 2. CJK-containing content (Chinese / Japanese / Korean):
+ *    weights CJK characters at {@link CJK_TOKENS_PER_CHAR} tokens/char and
+ *    remaining characters at `1 / 4` tokens/char.
  */
 export function estimateTokensDensityAware(text: string): number {
-  if (text.length < DENSITY_AWARE_MIN_LENGTH) return estimateTokens(text);
-  const runRegex = new RegExp(`[A-Za-z0-9+/=]{${BASE64_RUN_MIN},}`, 'g');
-  let denseChars = 0;
-  for (const match of text.matchAll(runRegex)) {
-    denseChars += match[0].length;
+  if (text.length >= DENSITY_AWARE_MIN_LENGTH) {
+    const runRegex = new RegExp(`[A-Za-z0-9+/=]{${BASE64_RUN_MIN},}`, 'g');
+    let denseChars = 0;
+    for (const match of text.matchAll(runRegex)) {
+      denseChars += match[0].length;
+    }
+    if (denseChars / text.length >= BASE64_DENSITY_THRESHOLD) {
+      return Math.ceil(text.length / BASE64_CHARS_PER_TOKEN);
+    }
   }
-  if (denseChars / text.length >= BASE64_DENSITY_THRESHOLD) {
-    return Math.ceil(text.length / BASE64_CHARS_PER_TOKEN);
+
+  const cjkMatches = text.match(CJK_CHAR_REGEX);
+  if (cjkMatches && cjkMatches.length > 0) {
+    const cjkChars = cjkMatches.length;
+    const nonCjkChars = text.length - cjkChars;
+    return Math.ceil(nonCjkChars / 4 + cjkChars * CJK_TOKENS_PER_CHAR);
   }
+
   return estimateTokens(text);
 }
 

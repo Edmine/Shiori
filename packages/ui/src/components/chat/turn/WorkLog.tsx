@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { ChevronRight } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { SPRING, TWEEN } from '../../../motion/presets'
-import type { ActivityItem, TodoItem } from '../TurnCard'
+import type { ActivityItem, TodoItem, TurnDisplayMode } from '../TurnCard'
 import { isActivityGroup, type ActivityGroup } from '../turn-utils'
 import { ActivityGroupRow } from './ActivityGroupRow'
 import { ActivityRow } from './ActivityRow'
@@ -22,6 +22,8 @@ export interface WorkLogHeaderProps {
   failedCount: number
   isExpanded: boolean
   onToggle: () => void
+  /** Execution density mode */
+  displayMode?: TurnDisplayMode
   /** Turn actions menu (⋯), revealed on hover/focus */
   actionsMenu?: React.ReactNode
 }
@@ -37,10 +39,12 @@ export function WorkLogHeader({
   failedCount,
   isExpanded,
   onToggle,
+  displayMode = 'detailed',
   actionsMenu,
 }: WorkLogHeaderProps) {
   const { t } = useTranslation()
-  const lead = preview.text === undefined
+  const showPreviewText = displayMode !== 'concise' && Boolean(preview.text)
+  const lead = !showPreviewText
     ? t('turnCard.stepsCompletedCount', { count: activityCount })
     : t('turnCard.stepCount', { count: activityCount })
 
@@ -62,7 +66,7 @@ export function WorkLogHeader({
         </motion.span>
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium text-foreground">{lead}</span>
-          {preview.text && (
+          {showPreviewText && preview.text && (
             <>
               <span aria-hidden className="text-tertiary"> · </span>
               {preview.text}
@@ -95,7 +99,7 @@ export interface WorkLogProps extends WorkLogHeaderProps {
   onExpandedActivityGroupsChange: (groups: Set<string>) => void
   onOpenActivityDetails?: (activity: ActivityItem) => void
   sessionFolderPath?: string
-  displayMode: 'informative' | 'detailed'
+  displayMode: TurnDisplayMode
   /** "Thinking..." / "Preparing response..." line at the end of the list */
   thinkingLabel?: string
   todos?: TodoItem[]
@@ -123,7 +127,7 @@ function WorkLogRows({
   thinkingLabel,
   animateInserts,
   listRef,
-}: Omit<WorkLogProps, keyof WorkLogHeaderProps | 'todos'>) {
+}: Omit<WorkLogProps, keyof WorkLogHeaderProps | 'todos'> & { displayMode: TurnDisplayMode }) {
   const items = groupedActivities ?? activities
   const rowReveal = useRowReveal(items.length, animateInserts)
   const isScrollable = activities.length > SIZE_CONFIG.maxVisibleActivities
@@ -183,12 +187,13 @@ function WorkLogRows({
  */
 export function WorkLog({ todos, isLive = false, ...props }: WorkLogProps) {
   const { activityCount, preview, failedCount, isExpanded, onToggle, actionsMenu, ...rowProps } = props
+  const liveLimit = rowProps.displayMode === 'concise' ? 1 : 2
   const liveRunningActivities = React.useMemo(() => {
     if (!isLive || isExpanded) return []
     return rowProps.activities
       .filter(a => a.status === 'running' || a.status === 'pending')
-      .slice(-2)
-  }, [isLive, isExpanded, rowProps.activities])
+      .slice(-liveLimit)
+  }, [isLive, isExpanded, rowProps.activities, liveLimit])
   const showLiveStrip = isLive && !isExpanded && (liveRunningActivities.length > 0 || !!rowProps.thinkingLabel)
 
   return (
@@ -199,6 +204,7 @@ export function WorkLog({ todos, isLive = false, ...props }: WorkLogProps) {
         failedCount={failedCount}
         isExpanded={isExpanded}
         onToggle={onToggle}
+        displayMode={rowProps.displayMode}
         actionsMenu={actionsMenu}
       />
       {showLiveStrip && (

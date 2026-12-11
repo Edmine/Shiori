@@ -1,4 +1,4 @@
-import type { ContextUsageSnapshot } from '@craft-agent/core/types';
+import type { ContextOptimizationSummary, ContextUsageSnapshot } from '@craft-agent/core/types';
 
 function tokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -47,17 +47,37 @@ export function contextAfterCompaction(
   };
 }
 
+function normalizeOptimization(value: unknown): ContextOptimizationSummary | undefined {
+  const raw = record(value);
+  if (!raw) return undefined;
+  const savedTokens = tokenCount(raw.savedTokens) ?? 0;
+  const foldedItems = tokenCount(raw.foldedItems) ?? 0;
+  const shadowReady = raw.shadowReady === true;
+  const fastCompactions = tokenCount(raw.fastCompactions);
+  if (savedTokens === 0 && foldedItems === 0 && !shadowReady && !fastCompactions) {
+    return undefined;
+  }
+  return {
+    savedTokens,
+    foldedItems,
+    shadowReady,
+    ...(fastCompactions ? { fastCompactions } : {}),
+  };
+}
+
 /** Pass the SDK's own snapshot/settings; do not duplicate its default reserve in the host/UI. */
 export function contextFromPi(
   value: { tokens: number | null; contextWindow: number } | undefined,
   settings?: { enabled: boolean; reserveTokens: number },
   postCompactionEstimate?: number,
+  optimization?: ContextOptimizationSummary,
 ): ContextUsageSnapshot | undefined {
   if (!value) return undefined;
   const usedTokens = tokenCount(postCompactionEstimate) ?? tokenCount(value.tokens);
   const window = tokenCount(value.contextWindow);
   const reserve = settings?.enabled ? tokenCount(settings.reserveTokens) : undefined;
   const limit = window !== undefined && reserve !== undefined ? window - reserve : window;
+  const normalizedOpt = normalizeOptimization(optimization);
   return {
     usedTokens: usedTokens ?? null,
     ...(limit !== undefined && limit > 0 && { limitTokens: limit }),
@@ -65,5 +85,6 @@ export function contextFromPi(
     isEstimate: true,
     isStale: usedTokens === undefined,
     canCompact: true,
+    ...(normalizedOpt && { optimization: normalizedOpt }),
   };
 }

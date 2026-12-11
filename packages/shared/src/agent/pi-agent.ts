@@ -1795,6 +1795,7 @@ export class PiAgent extends BaseAgent {
       estimatedTokensAfter: raw.estimatedTokensAfter as PiCompactResult['estimatedTokensAfter'],
       contextUsage: raw.contextUsage as PiCompactResult['contextUsage'],
       compactionSettings: raw.compactionSettings as PiCompactResult['compactionSettings'],
+      optimization: raw.optimization as PiCompactResult['optimization'],
     });
   }
 

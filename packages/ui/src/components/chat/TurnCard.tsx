@@ -82,6 +82,8 @@ export { ActivityStatusIcon } from './turn/ActivityIcons'
 export type ActivityStatus = 'pending' | 'running' | 'completed' | 'error' | 'backgrounded'
 export type ActivityType = 'tool' | 'thinking' | 'intermediate' | 'status' | 'plan'
 export type AnnotationInteractionMode = 'interactive' | 'tooltip-only'
+/** Three-tier execution log density: concise (quiet progress), informative (balanced), detailed (developer params). */
+export type TurnDisplayMode = 'concise' | 'informative' | 'detailed'
 
 // ============================================================================
 // Todo Types (for TodoWrite tool visualization)
@@ -203,8 +205,10 @@ export interface TurnCardProps {
   isLastResponse?: boolean
   /** Session folder path for stripping from file paths in tool display */
   sessionFolderPath?: string
-  /** Display mode: 'detailed' shows all info, 'informative' hides MCP/API names and params */
-  displayMode?: 'informative' | 'detailed'
+  /** Display mode: 'concise' (quiet summary), 'informative' (balanced), 'detailed' (developer params & slugs) */
+  displayMode?: TurnDisplayMode
+  /** Optional callback to switch execution density directly from the turn actions menu */
+  onDisplayModeChange?: (mode: TurnDisplayMode) => void
   /** Animate response appearance (for playground demos) */
   animateResponse?: boolean
   /** Compact-footer layout. Used by EditPopover (popover embedding) and ChatPage in
@@ -1557,6 +1561,7 @@ export const TurnCard = React.memo(function TurnCard({
   isLastResponse,
   sessionFolderPath,
   displayMode = 'detailed',
+  onDisplayModeChange,
   animateResponse = false,
   compactMode = false,
   onBranch,
@@ -1731,6 +1736,8 @@ export const TurnCard = React.memo(function TurnCard({
       onOpenDetails={onOpenDetails}
       onOpenMultiFileDiff={onOpenMultiFileDiff}
       hasEditOrWriteActivities={hasEditOrWriteActivities}
+      displayMode={displayMode}
+      onDisplayModeChange={onDisplayModeChange}
     />
   )
 

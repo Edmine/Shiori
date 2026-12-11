@@ -110,7 +110,12 @@ export class PiEventAdapter extends BaseEventAdapter {
 
   /** Normalize raw subprocess metadata at the host boundary (also used by manual RPC). */
   *adaptContextUsage(payload: PiContextUsagePayload, afterCompaction = false, estimatedTokensAfter?: number): Generator<CraftAgentEvent> {
-    const snapshot = contextFromPi(payload.contextUsage, payload.compactionSettings, estimatedTokensAfter)
+    const snapshot = contextFromPi(
+      payload.contextUsage,
+      payload.compactionSettings,
+      estimatedTokensAfter,
+      payload.optimization,
+    )
       ?? (afterCompaction ? contextAfterCompaction(estimatedTokensAfter, this.contextUsage) : undefined);
     if (snapshot) {
       this.contextUsage = snapshot;

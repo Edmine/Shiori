@@ -82,6 +82,7 @@ import { ServerDirectoryBrowser } from '@/components/ServerDirectoryBrowser'
 import { ComposerModelMenu } from './ComposerModelMenu'
 import { ComposerModeChip } from './ComposerModeChip'
 import { ContextUsageChip } from './ContextUsageChip'
+import { TurnDensityChip } from './TurnDensityChip'
 import { FollowUpChips } from './FollowUpChips'
 import { SendButton } from './SendButton'
 
@@ -1905,6 +1906,9 @@ export function FreeFormInput({
           )}
 
           </div>
+
+          {/* Three-tier turn execution log density toggle (Concise / Informative / Developer) */}
+          <TurnDensityChip compact={compactMode} />
 
           {/* Context usage meter. Percent text is truthful and may exceed 100%; action requires explicit canCompact. */}
           <ContextUsageChip

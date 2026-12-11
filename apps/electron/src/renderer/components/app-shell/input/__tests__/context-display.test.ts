@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { getContextDisplay } from '../context-display'
+import { getContextDisplay, getContextDisplayLabels } from '../context-display'
 
 describe('truthful context occupancy', () => {
   it('uses the resolved compaction window and does not cap over-limit usage at 99%', () => {
@@ -22,5 +22,27 @@ describe('truthful context occupancy', () => {
   it('does not invent a limit for snapshots or show a stale count as a live warning', () => {
     expect(getContextDisplay({ contextUsage: { usedTokens: 419000, limitKind: 'compaction', isEstimate: false, isStale: true, canCompact: false } }, 200000)).toMatchObject({ limitTokens: null, percent: null, showWarning: false })
     expect(getContextDisplay(undefined, 200000).visible).toBe(false)
+  })
+
+  it('surfaces smart context optimization savings and shadow pre-warm readiness', () => {
+    const display = getContextDisplay({
+      contextUsage: {
+        usedTokens: 96_000,
+        limitTokens: 180_000,
+        limitKind: 'compaction',
+        isEstimate: true,
+        isStale: false,
+        canCompact: true,
+        optimization: { savedTokens: 18_400, foldedItems: 7, shadowReady: true },
+      },
+    })
+    expect(display.optimization).toEqual({ savedTokens: 18_400, foldedItems: 7, shadowReady: true })
+
+    const labels = getContextDisplayLabels(display, (key, opts) =>
+      opts ? `${key}:${JSON.stringify(opts)}` : key,
+    )
+    expect(labels.optimizationSaved).toContain('chat.contextUsage.smartSaved')
+    expect(labels.optimizationSaved).toContain('"count":7')
+    expect(labels.shadowReady).toBe('chat.contextUsage.shadowReady')
   })
 })

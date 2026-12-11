@@ -36,6 +36,7 @@ export function getContextDisplay(status?: ContextStatus, modelContextWindow?: n
     isStale,
     canCompact: snapshot?.canCompact === true,
     showWarning: percent !== null && percent >= 80 && !isStale && !status?.isCompacting,
+    optimization: snapshot?.optimization,
   }
 }
 
@@ -43,6 +44,7 @@ type Translate = (key: string, options?: Record<string, string | number>) => str
 
 /** Shared text contract keeps desktop and compact/mobile labels identical. */
 export function getContextDisplayLabels(display: ReturnType<typeof getContextDisplay>, t: Translate) {
+  const opt = display.optimization
   return {
     window: t(display.limitKind === 'compaction' ? 'chat.contextUsage.compactionWindow' : 'chat.contextUsage.contextWindow'),
     usage: display.usedTokens === null
@@ -52,5 +54,9 @@ export function getContextDisplayLabels(display: ReturnType<typeof getContextDis
         : t('chat.tokensUsed', { displayCount: formatTokenCount(display.usedTokens) }),
     percent: display.percent !== null ? t('chat.contextUsage.percentUsed', { percent: display.percent }) : '',
     qualifier: [display.isEstimate && t('chat.contextUsage.estimated'), display.isStale && t('chat.contextUsage.stale')].filter(Boolean).join(' · '),
+    optimizationSaved: opt && opt.savedTokens > 0
+      ? t('chat.contextUsage.smartSaved', { saved: formatTokenCount(opt.savedTokens), count: opt.foldedItems })
+      : '',
+    shadowReady: opt?.shadowReady ? t('chat.contextUsage.shadowReady') : '',
   }
 }

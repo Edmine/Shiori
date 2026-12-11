@@ -11,9 +11,22 @@ export interface InteractiveUiActionPayload {
   widgetTitle?: string
 }
 
+export interface InteractiveUiPersistPayload {
+  /** Display title for the persisted page */
+  title: string
+  /** Standalone HTML document ready to store as an interactive Page */
+  html: string
+  /** Existing page slug if this widget was already saved in the current session */
+  existingSlug?: string
+}
+
 export interface InteractiveUiContextValue {
   /** Sends a user-initiated action from an interactive UI block into the active chat session */
   onAction: (payload: InteractiveUiActionPayload) => void
+  /** Persist this interactive widget as a workspace Page */
+  onSaveAsPage?: (payload: InteractiveUiPersistPayload) => Promise<{ slug: string; name: string } | null>
+  /** Persist (or reuse) this interactive widget as a Page and pin it in a side split panel */
+  onPinToPanel?: (payload: InteractiveUiPersistPayload) => Promise<{ slug: string; name: string } | null>
   /** True while the enclosing assistant turn is still streaming */
   isStreaming?: boolean
 }

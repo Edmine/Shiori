@@ -1,9 +1,11 @@
 import { describe, expect, it, mock } from 'bun:test'
 
 import {
+  CLAUDE_COMPACT_STRUCTURED_INSTRUCTIONS,
   buildConversationSummaryPrompt,
   buildConversationSummaryTranscript,
   buildTransferredSessionContext,
+  enrichSlashCompactCommand,
   generateConversationSummary,
 } from '../conversation-summary.ts'
 
@@ -53,5 +55,15 @@ Use the summary below as prior context for the next turn.
 
 Keep the remote workspace aligned.
 </session_transfer_summary>`)
+  })
+
+  it('enriches bare /compact with 6-slot anti-amnesia instructions while leaving custom /compact untouched', () => {
+    const bare = enrichSlashCompactCommand('/compact')
+    expect(bare).toBe(`/compact ${CLAUDE_COMPACT_STRUCTURED_INSTRUCTIONS}`)
+    expect(bare).toContain('Immutable Constraints & User Goal')
+    expect(bare).toContain('Rejected Approaches')
+
+    expect(enrichSlashCompactCommand('/compact keep database schema only')).toBe('/compact keep database schema only')
+    expect(enrichSlashCompactCommand('hello')).toBe('hello')
   })
 })

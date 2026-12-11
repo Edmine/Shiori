@@ -84,7 +84,7 @@ import { getRtkEnabled, getRtkExcludeCommands, getSubagentModel } from '../confi
 import { chooseSubagentModel } from './core/subagent-model.ts';
 import type { RtkContext } from './core/rtk-rewrite.ts';
 import { type ThinkingLevel, THINKING_TO_EFFORT, getThinkingTokens, DEFAULT_THINKING_LEVEL } from './thinking-levels.ts';
-import { generateConversationSummary } from './conversation-summary.ts';
+import { enrichSlashCompactCommand, generateConversationSummary } from './conversation-summary.ts';
 import type { LoadedSource } from '../sources/types.ts';
 import { sourceNeedsAuthentication } from '../sources/credential-manager.ts';
 import type {
@@ -1864,13 +1864,14 @@ This is a branched conversation. All prior messages in this conversation are par
       // turns and /compact. The installed SDK accepts raw SDKUserMessage content
       // '/compact' on the live input; using a second query here leaves the old
       // persistent iterator alive and resumes the uncompacted history afterwards.
+      const effectiveSlashCommand = isSlashCommand ? enrichSlashCompactCommand(trimmedMessage) : trimmedMessage;
       let turnMessageSource: AsyncIterable<SDKMessage>;
       let persistentTurn: { aborted: boolean } | null = null;
       if (this.keepBackgroundTasksAlive && isSlashCommand) {
-        debug(`[chat] Detected SDK slash command on persistent input: ${trimmedMessage}`);
+        debug(`[chat] Detected SDK slash command on persistent input: ${effectiveSlashCommand}`);
         const sdkMessage: SDKUserMessage = {
           type: 'user',
-          message: { role: 'user', content: trimmedMessage },
+          message: { role: 'user', content: effectiveSlashCommand },
           parent_tool_use_id: null,
         };
         turnMessageSource = await this.beginPersistentTurn(sdkMessage, optionsWithAbort, thinkingOptions);
@@ -1882,8 +1883,8 @@ This is a branched conversation. All prior messages in this conversation are par
       } else if (isSlashCommand) {
         // Send slash commands directly to SDK without context wrapping.
         // The SDK processes these as internal commands (e.g., /compact triggers compaction).
-        debug(`[chat] Detected SDK slash command: ${trimmedMessage}`);
-        this.currentQuery = query({ prompt: trimmedMessage, options: optionsWithAbort });
+        debug(`[chat] Detected SDK slash command: ${effectiveSlashCommand}`);
+        this.currentQuery = query({ prompt: effectiveSlashCommand, options: optionsWithAbort });
         turnMessageSource = this.currentQuery;
       } else if (hasBinaryAttachments) {
         const sdkMessage = this.buildSDKUserMessage(effectiveUserMessage, attachments);

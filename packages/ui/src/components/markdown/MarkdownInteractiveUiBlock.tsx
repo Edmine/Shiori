@@ -12,7 +12,7 @@
  */
 
 import * as React from 'react'
-import { Check, Code2, Download, Eye, Maximize2, RotateCcw, Sparkles } from 'lucide-react'
+import { BookmarkPlus, Check, Code2, Download, Eye, Maximize2, PanelRight, RotateCcw, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '../../lib/utils'
 import { usePlatform } from '../../context/PlatformContext'
@@ -81,6 +81,8 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
     spec?.height ?? INTERACTIVE_UI_DEFAULT_HEIGHT,
   )
   const [feedbackBadge, setFeedbackBadge] = React.useState<string | null>(null)
+  const [savedPageSlug, setSavedPageSlug] = React.useState<string | undefined>(undefined)
+  const [isPersisting, setIsPersisting] = React.useState(false)
 
   const inlineIframeRef = React.useRef<HTMLIFrameElement | null>(null)
   const overlayIframeRef = React.useRef<HTMLIFrameElement | null>(null)
@@ -270,6 +272,50 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
     flashFeedback(t('preview.interactiveUiExported', '已导出 HTML'))
   }, [rawHtml, widgetTitle, flashFeedback, t])
 
+  const handleSaveAsPage = React.useCallback(async () => {
+    if (!rawHtml || !interactiveUi?.onSaveAsPage || isPersisting) return
+    setIsPersisting(true)
+    try {
+      const standalone = buildStandaloneExportHtml(rawHtml, {
+        title: widgetTitle,
+        theme: readHostThemeSnapshot(),
+      })
+      const saved = await interactiveUi.onSaveAsPage({
+        title: widgetTitle,
+        html: standalone,
+        existingSlug: savedPageSlug,
+      })
+      if (saved?.slug) {
+        setSavedPageSlug(saved.slug)
+        flashFeedback(t('preview.interactiveUiSavedPage', '已存为 Page'))
+      }
+    } finally {
+      setIsPersisting(false)
+    }
+  }, [rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
+
+  const handlePinToPanel = React.useCallback(async () => {
+    if (!rawHtml || !interactiveUi?.onPinToPanel || isPersisting) return
+    setIsPersisting(true)
+    try {
+      const standalone = buildStandaloneExportHtml(rawHtml, {
+        title: widgetTitle,
+        theme: readHostThemeSnapshot(),
+      })
+      const pinned = await interactiveUi.onPinToPanel({
+        title: widgetTitle,
+        html: standalone,
+        existingSlug: savedPageSlug,
+      })
+      if (pinned?.slug) {
+        setSavedPageSlug(pinned.slug)
+        flashFeedback(t('preview.interactiveUiPinned', '已钉到分屏'))
+      }
+    } finally {
+      setIsPersisting(false)
+    }
+  }, [rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
+
   const fallback = <CodeBlock code={code} language="html" mode="full" className={className} />
 
   if (!spec) {
@@ -288,6 +334,20 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
           )}
           {!isStreaming && rawHtml && (
             <>
+              {interactiveUi?.onPinToPanel && (
+                <PreviewBlockAction
+                  aria-label={t('preview.pinToPanel', '钉到侧边分屏')}
+                  icon={<PanelRight />}
+                  onClick={() => void handlePinToPanel()}
+                />
+              )}
+              {interactiveUi?.onSaveAsPage && (
+                <PreviewBlockAction
+                  aria-label={t('preview.saveAsPage', '保存为持久 Page')}
+                  icon={<BookmarkPlus />}
+                  onClick={() => void handleSaveAsPage()}
+                />
+              )}
               <PreviewBlockAction
                 aria-label={t('preview.reloadWidget', '重置视图')}
                 icon={<RotateCcw />}
@@ -357,6 +417,23 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
         title={widgetTitle}
         headerActions={
           <div className="flex items-center gap-1.5">
+            {interactiveUi?.onPinToPanel && (
+              <PreviewBlockAction
+                aria-label={t('preview.pinToPanel', '钉到侧边分屏')}
+                icon={<PanelRight />}
+                onClick={() => {
+                  setIsFullscreen(false)
+                  void handlePinToPanel()
+                }}
+              />
+            )}
+            {interactiveUi?.onSaveAsPage && (
+              <PreviewBlockAction
+                aria-label={t('preview.saveAsPage', '保存为持久 Page')}
+                icon={<BookmarkPlus />}
+                onClick={() => void handleSaveAsPage()}
+              />
+            )}
             <PreviewBlockAction
               aria-label={t('preview.exportHtml', '导出 HTML')}
               icon={<Download />}

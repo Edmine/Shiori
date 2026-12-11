@@ -10,6 +10,7 @@ export {
   useInteractiveUi,
   formatInteractiveUiActionMessage,
   type InteractiveUiActionPayload,
+  type InteractiveUiPersistPayload,
   type InteractiveUiContextValue,
 } from './InteractiveUiContext'
 export { MarkdownInteractiveUiBlock, type MarkdownInteractiveUiBlockProps } from './MarkdownInteractiveUiBlock'
