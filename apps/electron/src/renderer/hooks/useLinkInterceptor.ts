@@ -194,7 +194,7 @@ export function useLinkInterceptor(options: LinkInterceptorOptions): LinkInterce
       setFileLinkMenu({ path, anchor: route.anchor })
     } else if (route.kind === 'external') {
       optionsRef.current.openFileExternal(path)
-    } else {
+    } else if (route.kind === 'direct') {
       void previewFile(path)
     }
   }, [previewFile]) // Stable: previewFile is

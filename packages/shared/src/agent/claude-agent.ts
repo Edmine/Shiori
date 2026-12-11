@@ -1,5 +1,5 @@
 import { query, tool, AbortError, type Query, type SDKMessage, type SDKUserMessage, type SDKAssistantMessageError, type Options } from '@anthropic-ai/claude-agent-sdk';
-import { getDefaultOptions, getTextCompletionOptions, resetClaudeConfigCheck } from './options.ts';
+import { getDefaultOptions, getTextCompletionOptions, isThirdPartyBaseUrl, resetClaudeConfigCheck } from './options.ts';
 // Local type for SDK user message content blocks (text, image, document)
 // Replaces import from @anthropic-ai/sdk/resources — keeps SDK as agent-only dependency
 type ContentBlockParam =
@@ -1080,8 +1080,14 @@ export class ClaudeAgent extends BaseAgent {
     // Claude subprocesses must never inherit Bedrock-routing toggles from a
     // previous connection or parent process environment.
     delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_AUTH_TOKEN;
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
     delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_MODEL;
+    delete process.env.ANTHROPIC_DEFAULT_OPUS_MODEL;
+    delete process.env.ANTHROPIC_DEFAULT_SONNET_MODEL;
+    delete process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL;
+    delete process.env.ANTHROPIC_SMALL_FAST_MODEL;
     clearClaudeBedrockRoutingEnvVars();
 
     // Resolve auth env vars via shared utility
@@ -1114,7 +1120,7 @@ export class ClaudeAgent extends BaseAgent {
     // use the correct summarization model (instead of hardcoded Haiku).
     // This is critical for custom providers where the default Haiku model ID
     // doesn't exist on the provider's endpoint.
-    if (this.config.miniModel) {
+    if (this.config.miniModel && !result.envVars.ANTHROPIC_DEFAULT_HAIKU_MODEL) {
       process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = this.config.miniModel;
     }
 
@@ -1312,11 +1318,10 @@ export class ClaudeAgent extends BaseAgent {
       const model = this._model;
 
       // Log provider context for diagnostics (custom base URL = third-party provider)
-      const defaultConnSlug = getDefaultLlmConnection();
-      const defaultConn = defaultConnSlug ? getLlmConnection(defaultConnSlug) : null;
-      const activeBaseUrl = defaultConn?.baseUrl;
+      const activeBaseUrl = this.connectionEnv?.ANTHROPIC_BASE_URL;
+      const isThirdParty = isThirdPartyBaseUrl(activeBaseUrl);
       if (activeBaseUrl) {
-        debug(`[chat] Custom provider: baseUrl=${activeBaseUrl}, model=${model}, hasApiKey=${!!process.env.ANTHROPIC_API_KEY}`);
+        debug(`[chat] Custom provider: baseUrl=${activeBaseUrl}, model=${model}, hasApiKey=${!!(this.connectionEnv?.ANTHROPIC_API_KEY || this.connectionEnv?.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN)}`);
       }
 
       // A per-turn override (adaptive thinking) applies to this turn only.
@@ -1360,8 +1365,10 @@ export class ClaudeAgent extends BaseAgent {
       // since it works for both auth paths. See: anthropics/claude-agent-sdk-typescript#238
       // Gated by enable1MContext in global config (~/.craft-agent/config.json).
       // The interceptor also reads this to strip the SDK-injected beta header.
-      const use1M = this.config.enable1MContext !== false;
-      const effectiveModel = use1M && getModelContextWindow(model) === 1_000_000
+      // Third-party relays rarely recognize Anthropic CLI's `[1m]` suffix, so only
+      // append it for first-party Anthropic endpoints (unless the user explicitly included it).
+      const use1M = this.config.enable1MContext !== false && !isThirdParty;
+      const effectiveModel = use1M && !model.endsWith('[1m]') && getModelContextWindow(model) === 1_000_000
         ? `${model}[1m]`
         : model;
 
@@ -3450,16 +3457,26 @@ This is a branched conversation. All prior messages in this conversation are par
     const authFailure = await this.recheckAuthFailure();
     if (authFailure) throw new Error(authFailure.warning);
     const model = this.config.miniModel;
+    const isThirdParty = isThirdPartyBaseUrl(this.connectionEnv?.ANTHROPIC_BASE_URL);
 
     const options = {
       ...getTextCompletionOptions(this.config.envOverrides, this.connectionEnv ?? undefined),
       model,
       maxTurns: 1,
-      systemPrompt: 'Reply with ONLY the requested text. No explanation.', // Minimal - no Claude Code preset
+      // Third-party CC-locked relays verify the official `claude_code` system prompt prefix.
+      systemPrompt: isThirdParty
+        ? {
+            type: 'preset' as const,
+            preset: 'claude_code' as const,
+            append: 'Reply with ONLY the requested text. No explanation.',
+          }
+        : 'Reply with ONLY the requested text. No explanation.', // Minimal - no Claude Code preset
       // The mini model can be adaptive-only (Haiku 5.5): those reject `disabled`.
       ...(isAdaptiveThinkingAlwaysOnModel(model)
         ? { thinking: { type: 'adaptive' as const }, effort: 'low' as const }
-        : { thinking: { type: 'disabled' as const } }),
+        : isClaudeModel(model)
+          ? { thinking: { type: 'disabled' as const } }
+          : { maxThinkingTokens: 0 }),
     };
 
     let result = '';
@@ -3585,6 +3602,8 @@ This is a branched conversation. All prior messages in this conversation are par
     const authFailure = await this.recheckAuthFailure();
     if (authFailure) throw new Error(authFailure.warning);
     const model = request.model ?? this.config.miniModel ?? getDefaultSummarizationModel();
+    const isThirdParty = isThirdPartyBaseUrl(this.connectionEnv?.ANTHROPIC_BASE_URL);
+    const baseSystemPrompt = request.systemPrompt ?? 'Reply with ONLY the requested text. No explanation.';
 
     const options = {
       ...getTextCompletionOptions(this.config.envOverrides, this.connectionEnv ?? undefined),
@@ -3593,7 +3612,13 @@ This is a branched conversation. All prior messages in this conversation are par
       // turns even with no tools exposed. Tool surface here is empty (only the SDK's own
       // StructuredOutput tool when outputFormat is set), so no tool-use loop risk.
       maxTurns: 10,
-      systemPrompt: request.systemPrompt ?? 'Reply with ONLY the requested text. No explanation.',
+      systemPrompt: isThirdParty
+        ? {
+            type: 'preset' as const,
+            preset: 'claude_code' as const,
+            append: baseSystemPrompt,
+          }
+        : baseSystemPrompt,
       ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
       ...(request.outputSchema ? {

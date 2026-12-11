@@ -9,6 +9,11 @@ const original = {
   ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
   CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN,
   ANTHROPIC_AUTH_TOKEN: process.env.ANTHROPIC_AUTH_TOKEN,
+  ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL,
+  ANTHROPIC_DEFAULT_OPUS_MODEL: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL,
+  ANTHROPIC_DEFAULT_SONNET_MODEL: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL,
+  ANTHROPIC_DEFAULT_HAIKU_MODEL: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
+  ANTHROPIC_SMALL_FAST_MODEL: process.env.ANTHROPIC_SMALL_FAST_MODEL,
   CLAUDE_CODE_USE_VERTEX: process.env.CLAUDE_CODE_USE_VERTEX,
   CLAUDE_CODE_USE_FOUNDRY: process.env.CLAUDE_CODE_USE_FOUNDRY,
   CLAUDE_CODE_USE_ANTHROPIC_AWS: process.env.CLAUDE_CODE_USE_ANTHROPIC_AWS,
@@ -117,6 +122,31 @@ describe('buildClaudeSubprocessEnv', () => {
     expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('own-account');
     // A feature flag sharing the prefix is not routing.
     expect(env.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe('1');
+  });
+
+  it('isolates Claude model mapping env vars per connection', () => {
+    process.env.ANTHROPIC_MODEL = 'relay-model';
+    process.env.ANTHROPIC_DEFAULT_OPUS_MODEL = 'relay-opus';
+    process.env.ANTHROPIC_DEFAULT_SONNET_MODEL = 'relay-sonnet';
+    process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = 'relay-haiku';
+    process.env.ANTHROPIC_SMALL_FAST_MODEL = 'relay-haiku';
+
+    const oauth = buildClaudeSubprocessEnv(undefined, { CLAUDE_CODE_OAUTH_TOKEN: 'own-account' });
+    expect(oauth.ANTHROPIC_MODEL).toBeUndefined();
+    expect(oauth.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
+    expect(oauth.ANTHROPIC_DEFAULT_SONNET_MODEL).toBeUndefined();
+    expect(oauth.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBeUndefined();
+    expect(oauth.ANTHROPIC_SMALL_FAST_MODEL).toBeUndefined();
+
+    const relay = buildClaudeSubprocessEnv(undefined, {
+      ANTHROPIC_AUTH_TOKEN: 'relay-token',
+      ANTHROPIC_BASE_URL: 'https://relay.example.com',
+      ANTHROPIC_MODEL: 'glm-4.7',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-4.7',
+    });
+    expect(relay.ANTHROPIC_MODEL).toBe('glm-4.7');
+    expect(relay.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe('glm-4.7');
+    expect(relay.ANTHROPIC_DEFAULT_OPUS_MODEL).toBeUndefined();
   });
 
   // The CLI picks a provider other than the first-party API when any of its provider switches is set

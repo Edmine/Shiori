@@ -19,6 +19,22 @@ import {
 // ============================================================
 
 /**
+ * Extract a concise API/relay error detail (e.g. JSON `"message": "..."`) from raw
+ * subprocess errors so 403/permission failures remain diagnosable.
+ */
+function extractRelayErrorDetail(msg: string): string | null {
+  const jsonMsgMatch = msg.match(/"message"\s*:\s*"([^"]{4,220})"/)
+  if (jsonMsgMatch?.[1]) {
+    return jsonMsgMatch[1].replace(/\\"/g, '"').trim()
+  }
+  const firstLine = msg.split(/\r?\n/)[0]?.trim() ?? ''
+  if (!firstLine) return null
+  const stripped = firstLine.replace(/^.*?403\b[\s:,-]*/i, '').trim()
+  if (!stripped || /^forbidden\.?$/i.test(stripped)) return null
+  return stripped.slice(0, 180)
+}
+
+/**
  * Parse an error message from a connection test into a user-friendly string.
  */
 export function parseTestConnectionError(msg: string): string {
@@ -43,7 +59,10 @@ export function parseTestConnectionError(msg: string): string {
     return 'Rate limit exceeded. Please try again.'
   }
   if (lower.includes('403')) {
-    return 'API key does not have permission to access this resource'
+    const detail = extractRelayErrorDetail(msg)
+    return detail
+      ? `API key does not have permission to access this resource (${detail})`
+      : 'API key does not have permission to access this resource'
   }
 
   return msg.slice(0, 300)
@@ -66,6 +85,74 @@ export function validateSetupTestInput(params: {
   }
 
   return { valid: true }
+}
+
+/**
+ * Build ordered candidate `/models` URLs for a custom or relay base URL.
+ */
+export function buildCustomModelsCandidateUrls(baseUrl: string): string[] {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '')
+  if (!trimmed) return []
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return []
+  } catch {
+    return []
+  }
+
+  if (/\/models$/i.test(trimmed)) {
+    return [trimmed]
+  }
+  if (/\/v1(?:beta)?$/i.test(trimmed)) {
+    return [`${trimmed}/models`]
+  }
+  return [`${trimmed}/v1/models`, `${trimmed}/models`]
+}
+
+/**
+ * Parse model IDs from OpenAI-style (`{ data: [...] }`), Anthropic-style
+ * (`{ data: [{ id, display_name }] }`), `{ models: [...] }`, or plain array responses.
+ */
+export function parseCustomModelsResponse(
+  payload: unknown,
+): Array<{ id: string; displayName?: string }> {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : (payload && typeof payload === 'object' && Array.isArray((payload as { data?: unknown }).data))
+      ? (payload as { data: unknown[] }).data
+      : (payload && typeof payload === 'object' && Array.isArray((payload as { models?: unknown }).models))
+        ? (payload as { models: unknown[] }).models
+        : []
+
+  const seen = new Set<string>()
+  const models: Array<{ id: string; displayName?: string }> = []
+
+  for (const item of rawList) {
+    if (typeof item === 'string') {
+      const id = item.trim()
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        models.push({ id })
+      }
+      continue
+    }
+    if (!item || typeof item !== 'object') continue
+    const record = item as Record<string, unknown>
+    const rawId = typeof record.id === 'string'
+      ? record.id
+      : (typeof record.name === 'string' ? record.name : '')
+    const id = rawId.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+
+    const displayNameRaw = typeof record.display_name === 'string'
+      ? record.display_name
+      : (typeof record.displayName === 'string' ? record.displayName : undefined)
+    const displayName = displayNameRaw?.trim()
+    models.push(displayName && displayName !== id ? { id, displayName } : { id })
+  }
+
+  return models
 }
 
 /**

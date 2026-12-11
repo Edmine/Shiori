@@ -48,6 +48,9 @@ export interface UserPreferences {
   taste?: TasteProfile;
   // Default creative lens for new sessions
   defaultCreativeLens?: CreativeLensId;
+  // User-authored custom creative lens (used when defaultCreativeLens === 'custom')
+  customCreativeLensName?: string;
+  customCreativeLensGuidance?: string;
   // Diff viewer display preferences
   diffViewer?: DiffViewerPreferences;
   // Whether to include Co-Authored-By trailer on git commits (default: true)
@@ -166,6 +169,33 @@ export function setPersistedCreativeLens(lens: CreativeLensId): void {
   const current = loadPreferences();
   if (current.defaultCreativeLens === lens) return;
   savePreferences({ ...current, defaultCreativeLens: lens });
+}
+
+/** User-authored custom creative lens content (name + guidance body), if any. */
+export interface CustomCreativeLens {
+  name?: string;
+  guidance?: string;
+}
+
+export function getPersistedCustomCreativeLens(): CustomCreativeLens {
+  const prefs = loadPreferences();
+  return {
+    name: typeof prefs.customCreativeLensName === 'string' ? prefs.customCreativeLensName : undefined,
+    guidance: typeof prefs.customCreativeLensGuidance === 'string' ? prefs.customCreativeLensGuidance : undefined,
+  };
+}
+
+/** Persist the user-authored custom lens. Idempotent — skips write when unchanged. */
+export function setPersistedCustomCreativeLens(lens: CustomCreativeLens): void {
+  const current = loadPreferences();
+  const name = (lens.name ?? '').trim() || undefined;
+  const guidance = (lens.guidance ?? '').trim() || undefined;
+  if (current.customCreativeLensName === name && current.customCreativeLensGuidance === guidance) return;
+  savePreferences({
+    ...current,
+    customCreativeLensName: name,
+    customCreativeLensGuidance: guidance,
+  });
 }
 
 /**

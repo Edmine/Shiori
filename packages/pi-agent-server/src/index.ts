@@ -27,7 +27,6 @@ import {
   SessionManager as PiSessionManager,
   ModelRegistry as PiModelRegistry,
   ModelRuntime as PiModelRuntime,
-  createReadToolDefinition,
   createBashToolDefinition,
   createEditToolDefinition,
   createWriteToolDefinition,
@@ -113,6 +112,7 @@ import { adaptCredentialForPiSdk, type PiCredential } from './adapt-credential.t
 import { resolveCraftAgentDir } from './agent-dir.ts';
 import { toPiProviderId } from '../../shared/src/config/pi-provider-ids.ts';
 import { providerEndpointEnv } from './provider-endpoint-env.ts';
+import { createSafeReadToolDefinition } from './safe-read-tool.ts';
 
 // ============================================================
 // Types — JSONL Protocol
@@ -661,7 +661,7 @@ async function ensureSession(): Promise<AgentSession> {
   //   - Do NOT pass tool *objects* to `tools` — names are matched as strings, so
   //     objects match nothing → zero tools active.
   const builtinDefs = [
-    createReadToolDefinition(cwd),
+    createSafeReadToolDefinition(cwd),
     createBashToolDefinition(cwd),
     createEditToolDefinition(cwd),
     createWriteToolDefinition(cwd),

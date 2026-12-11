@@ -67,6 +67,20 @@ describe('resolveMarkdownLinkTarget', () => {
     })
   })
 
+  it('resolves percent-encoded Windows paths with backslashes and Chinese filenames', () => {
+    const encodedMixed = 'D:/ClaudeWork/sessions/261129-jade-moon%5C%E4%B8%8A%E4%BA%A4%E7%94%B5%E5%AD%90%E6%A1%A3_%E7%A8%8B%E5%BA%8F%E4%B8%8E%E7%BB%93%E6%9E%9C%E5%88%86%E6%9E%90.docx'
+    expect(resolveMarkdownLinkTarget(encodedMixed)).toEqual({
+      kind: 'file',
+      path: 'D:/ClaudeWork/sessions/261129-jade-moon\\上交电子档_程序与结果分析.docx',
+    })
+
+    const encodedBackslash = 'D:%5CClaudeWork%5C%E4%B8%8A%E4%BA%A4.docx'
+    expect(resolveMarkdownLinkTarget(encodedBackslash)).toEqual({
+      kind: 'file',
+      path: 'D:\\ClaudeWork\\上交.docx',
+    })
+  })
+
   it('resolves https links as url targets', () => {
     expect(resolveMarkdownLinkTarget('https://example.com/image.jpg')).toEqual({
       kind: 'url',
@@ -129,6 +143,24 @@ describe('ReactMarkdown anchor rendering with markdownUrlTransform', () => {
   it('keeps safe web links in the DOM href for normal browser affordances', () => {
     const html = render('[site](https://example.com/path)')
     expect(html).toContain('href="https://example.com/path"')
+  })
+
+  it('routes ReactMarkdown-rendered Windows Chinese file links to local file targets', () => {
+    let capturedHref = ''
+    renderToStaticMarkup(React.createElement(ReactMarkdown, {
+      urlTransform: markdownUrlTransform,
+      components: {
+        a: ({ href, children }) => {
+          capturedHref = href ?? ''
+          return React.createElement('a', {}, children)
+        },
+      },
+      children: '[上交电子档_程序与结果分析.docx](D:/ClaudeWork/sessions/261129-jade-moon\\上交电子档_程序与结果分析.docx)',
+    }))
+    expect(resolveMarkdownLinkTarget(capturedHref)).toEqual({
+      kind: 'file',
+      path: 'D:/ClaudeWork/sessions/261129-jade-moon\\上交电子档_程序与结果分析.docx',
+    })
   })
 })
 

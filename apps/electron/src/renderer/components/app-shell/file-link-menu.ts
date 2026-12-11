@@ -15,13 +15,15 @@ export type FileOpenRoute =
   | { kind: 'menu'; anchor: FileLinkClick['anchor'] }
   | { kind: 'external' }
   | { kind: 'direct' }
+  | { kind: 'ignore' }
 
 /**
  * How a file open is handled: the menu for a file-link click, the default app (`external`) for a
  * ⌥-click, and `direct` (preview, else default app) for every other caller and when the menu is off.
  */
 export function routeFileOpen(click: FileLinkClick | undefined, menuEnabled: boolean): FileOpenRoute {
-  if (!click || !menuEnabled) return { kind: 'direct' }
+  if (!click) return { kind: 'direct' }
+  if (!menuEnabled) return click.contextMenu ? { kind: 'ignore' } : { kind: 'direct' }
   return click.altKey ? { kind: 'external' } : { kind: 'menu', anchor: click.anchor }
 }
 

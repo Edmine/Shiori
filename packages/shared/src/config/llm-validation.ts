@@ -9,7 +9,12 @@
  */
 
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import { getTextCompletionOptions } from '../agent/options.ts';
+import { getTextCompletionOptions, isThirdPartyBaseUrl } from '../agent/options.ts';
+import {
+  normalizeClaudeModelMapping,
+  resolveClaudeModelMappingEnvVars,
+  type ClaudeModelMapping,
+} from './llm-connections.ts';
 import { debug } from '../utils/debug.ts';
 
 export interface LlmValidationConfig {
@@ -17,10 +22,14 @@ export interface LlmValidationConfig {
   model: string;
   /** API key credential (x-api-key header) */
   apiKey?: string;
-  /** OAuth/bearer token (Authorization: Bearer header) */
+  /** Bearer token credential (Authorization: Bearer via ANTHROPIC_AUTH_TOKEN) */
+  bearerToken?: string;
+  /** OAuth token (CLAUDE_CODE_OAUTH_TOKEN) */
   oauthToken?: string;
   /** Custom base URL for Anthropic-compatible endpoints */
   baseUrl?: string;
+  /** Optional CC-Switch style model tier mapping for custom Claude Code relays */
+  claudeModelMapping?: ClaudeModelMapping;
 }
 
 export interface LlmValidationResult {
@@ -41,10 +50,10 @@ export interface LlmValidationResult {
 export async function validateAnthropicConnection(
   config: LlmValidationConfig
 ): Promise<LlmValidationResult> {
-  debug('[llm-validation] Validating connection', { model: config.model, hasApiKey: !!config.apiKey, hasOAuth: !!config.oauthToken, baseUrl: config.baseUrl });
+  debug('[llm-validation] Validating connection', { model: config.model, hasApiKey: !!config.apiKey, hasBearer: !!config.bearerToken, hasOAuth: !!config.oauthToken, baseUrl: config.baseUrl });
 
   // Without credentials the CLI would sign in with the user's own Claude Code login.
-  if (!config.apiKey && !config.oauthToken) {
+  if (!config.apiKey && !config.bearerToken && !config.oauthToken) {
     return { success: false, error: 'No API key or OAuth token to validate' };
   }
 
@@ -52,10 +61,21 @@ export async function validateAnthropicConnection(
   // Claude auth variable from it, such as another session's endpoint or token.
   const connectionEnv: Record<string, string> = config.apiKey
     ? { ANTHROPIC_API_KEY: config.apiKey }
-    : { CLAUDE_CODE_OAUTH_TOKEN: config.oauthToken! };
+    : config.bearerToken
+      ? { ANTHROPIC_AUTH_TOKEN: config.bearerToken }
+      : { CLAUDE_CODE_OAUTH_TOKEN: config.oauthToken! };
 
   if (config.baseUrl) {
     connectionEnv.ANTHROPIC_BASE_URL = config.baseUrl;
+  }
+
+  const isThirdParty = isThirdPartyBaseUrl(config.baseUrl);
+  const normalizedMapping = normalizeClaudeModelMapping(config.claudeModelMapping);
+  if (normalizedMapping || isThirdParty) {
+    Object.assign(
+      connectionEnv,
+      resolveClaudeModelMappingEnvVars(normalizedMapping, config.model),
+    );
   }
 
   const abortController = new AbortController();
@@ -66,7 +86,13 @@ export async function validateAnthropicConnection(
       model: config.model,
       maxTurns: 1,
       abortController,
-      systemPrompt: 'Reply with OK.',
+      systemPrompt: isThirdParty
+        ? {
+            type: 'preset' as const,
+            preset: 'claude_code' as const,
+            append: 'Reply with OK.',
+          }
+        : 'Reply with OK.',
       persistSession: false,
     };
 

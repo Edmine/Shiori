@@ -694,6 +694,13 @@ html.dark[data-creative-lens="avant-garde"] {
   --shiori-lens-accent: #a28bff;
 }
 
+html[data-creative-lens="custom"] {
+  --shiori-lens-accent: #7a7a7a;
+}
+html.dark[data-creative-lens="custom"] {
+  --shiori-lens-accent: #b0b0b0;
+}
+
 /* Editorial typography cadence when any creative lens is active */
 html[data-creative-lens]:not([data-creative-lens="natural"]) .prose :where(h1, h2, h3) {
   font-family: var(--font-editorial-serif);

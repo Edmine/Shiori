@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 import { useTheme } from '@/hooks/useTheme'
 import { useSetAtom, useStore, useAtomValue, useAtom } from 'jotai'
 import type { Session, Workspace, SessionEvent, Message, FileAttachment, StoredAttachment, PermissionRequest, CredentialRequest, CredentialResponse, SetupNeeds, SessionStatus, NewChatActionParams, ContentBadge, LlmConnectionWithStatus, PermissionModeState } from '../shared/types'
@@ -76,6 +76,15 @@ import { useTransportConnectionState } from '@/hooks/useTransportConnectionState
 import { useStaleSessionRecovery } from '@/hooks/useStaleSessionRecovery'
 import { TransportConnectionBanner, shouldShowTransportConnectionBanner } from '@/components/app-shell/TransportConnectionBanner'
 import { FileLinkActionMenu } from '@/components/app-shell/FileLinkActionMenu'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import {
   markBackgroundTaskSignal,
   markLiveBackgroundTasksOrphaned,
@@ -1205,6 +1214,38 @@ export default function App() {
 
   // Deep link navigation is initialized later after handleInputChange is defined
 
+  const [deleteSessionConfirm, setDeleteSessionConfirm] = useState<{
+    sessionName: string
+  } | null>(null)
+  const deleteSessionConfirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null)
+
+  const resolveDeleteSessionConfirmation = useCallback((confirmed: boolean) => {
+    const resolver = deleteSessionConfirmResolverRef.current
+    deleteSessionConfirmResolverRef.current = null
+    setDeleteSessionConfirm(null)
+    resolver?.(confirmed)
+  }, [])
+
+  const requestDeleteSessionConfirmation = useCallback((sessionName: string): Promise<boolean> => {
+    if (deleteSessionConfirmResolverRef.current) {
+      deleteSessionConfirmResolverRef.current(false)
+      deleteSessionConfirmResolverRef.current = null
+    }
+    return new Promise<boolean>((resolve) => {
+      deleteSessionConfirmResolverRef.current = resolve
+      setDeleteSessionConfirm({ sessionName })
+    })
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (deleteSessionConfirmResolverRef.current) {
+        deleteSessionConfirmResolverRef.current(false)
+        deleteSessionConfirmResolverRef.current = null
+      }
+    }
+  }, [])
+
   const handleDeleteSession = useCallback(async (sessionId: string, skipConfirmation = false): Promise<boolean> => {
     // Show confirmation dialog before deleting (unless skipped or session is empty)
     if (!skipConfirmation) {
@@ -1217,7 +1258,7 @@ export default function App() {
       const isEmpty = !meta || (!meta.lastFinalMessageId && !meta.name)
 
       if (!isEmpty) {
-        const confirmed = await window.electronAPI.showDeleteSessionConfirmation(meta?.name || 'Untitled')
+        const confirmed = await requestDeleteSessionConfirmation(meta?.name || t('common.untitled', 'Untitled'))
         if (!confirmed) return false
       }
     }
@@ -1226,7 +1267,7 @@ export default function App() {
     // Remove from per-session atom and metadata map (no sessionsAtom)
     removeSession(sessionId)
     return true
-  }, [store, removeSession])
+  }, [store, removeSession, requestDeleteSessionConfirmation, t])
 
   // Auto-delete handler for empty sessions (fire-and-forget, no confirmation)
   const handleAutoDeleteEmptySession = useCallback((sessionId: string) => {
@@ -2177,6 +2218,36 @@ export default function App() {
             onPreview={linkInterceptor.previewFile}
             onReveal={linkInterceptor.showInFolder}
           />
+
+          {/* In-app delete conversation confirmation dialog */}
+          <Dialog
+            open={!!deleteSessionConfirm}
+            onOpenChange={(open) => {
+              if (!open) resolveDeleteSessionConfirmation(false)
+            }}
+          >
+            <DialogContent showCloseButton={false}>
+              <DialogHeader>
+                <DialogTitle>{t('dialog.deleteSession.title', 'Delete Conversation')}</DialogTitle>
+                <DialogDescription className="break-words">
+                  <Trans
+                    i18nKey="dialog.deleteSession.description"
+                    values={{ name: deleteSessionConfirm?.sessionName ?? '' }}
+                    defaults="Are you sure you want to delete <strong>{{name}}</strong>? This action cannot be undone."
+                    components={{ strong: <strong className="font-medium text-foreground" /> }}
+                  />
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="ghost" onClick={() => resolveDeleteSessionConfirmation(false)}>
+                  {t('common.cancel')}
+                </Button>
+                <Button variant="danger-solid" onClick={() => resolveDeleteSessionConfirmation(true)}>
+                  {t('common.delete')}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </NavigationProvider>
         </TooltipProvider>
         </ModalProvider>

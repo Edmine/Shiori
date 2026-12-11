@@ -452,6 +452,8 @@ async function runSourceOAuth(args: SourceOAuthArgs, signal: AbortSignal): Promi
 ;(api as ElectronAPI).setDefaultZoomLevel = (level: number) => ipcRenderer.invoke('zoom:setDefault', level)
 ;(api as ElectronAPI).getCreativeLens = () => ipcRenderer.invoke('creativeLens:get')
 ;(api as ElectronAPI).setCreativeLens = (lens: string) => ipcRenderer.invoke('creativeLens:set', lens)
+;(api as ElectronAPI).getCustomCreativeLens = () => ipcRenderer.invoke('creativeLens:getCustom')
+;(api as ElectronAPI).setCustomCreativeLens = (lens: { name?: string; guidance?: string }) => ipcRenderer.invoke('creativeLens:setCustom', lens)
 ;(api as ElectronAPI).invokeOnServer = (url: string, token: string, channel: string, ...args: any[]) =>
   ipcRenderer.invoke('server:invokeOnServer', url, token, channel, ...args)
 ;(api as ElectronAPI).transferSessionToWorkspace = (sessionId: string, targetWorkspaceId: string, sessionIndex?: number, sessionCount?: number) =>

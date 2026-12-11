@@ -17,7 +17,7 @@ import {
   OAuthConnect,
   type OAuthStatus,
 } from "../apisetup"
-import type { CustomEndpointApi } from '@config/llm-connections'
+import type { ClaudeModelMapping, CustomEndpointApi } from '@config/llm-connections'
 
 export type CredentialStatus = ApiKeyStatus | OAuthStatus
 
@@ -36,12 +36,16 @@ interface CredentialsStepProps {
   copilotDeviceCode?: { userCode: string; verificationUri: string }
   // Edit mode (pre-fill existing connection values)
   editInitialValues?: {
+    connectionSlug?: string
     apiKey?: string
     baseUrl?: string
     connectionDefaultModel?: string
     activePreset?: string
     models?: string[]
     customApi?: CustomEndpointApi
+    claudeCodeKernel?: boolean
+    claudeAuthHeader?: 'api_key' | 'bearer_token'
+    claudeModelMapping?: ClaudeModelMapping
   }
 }
 
@@ -272,6 +276,12 @@ export function CredentialsStep({
     editInitialValues?.connectionDefaultModel ?? '',
     (editInitialValues?.models ?? []).join('|'),
     editInitialValues?.customApi ?? '',
+    editInitialValues?.claudeCodeKernel ? 'cc' : '',
+    editInitialValues?.claudeAuthHeader ?? '',
+    editInitialValues?.claudeModelMapping?.main ?? '',
+    editInitialValues?.claudeModelMapping?.opus ?? '',
+    editInitialValues?.claudeModelMapping?.sonnet ?? '',
+    editInitialValues?.claudeModelMapping?.haiku ?? '',
   ].join('::')
 
   return (

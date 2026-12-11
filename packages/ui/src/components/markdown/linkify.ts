@@ -18,10 +18,13 @@ const FILE_PATH_REGEX_SOURCE = `(?:^|[\\s([\\{<])((?:/|~/|\\./|\\.\\./|[A-Za-z0-
 const FILE_PATH_REGEX = new RegExp(FILE_PATH_REGEX_SOURCE, 'gi')
 const FILE_PATH_PRETEST_REGEX = new RegExp(FILE_PATH_REGEX_SOURCE, 'i')
 
-// File-path regex for markdown anchor targets (entire href/text value)
-// Used by Markdown.tsx click handler to route file links to onFileClick.
+const URI_SCHEME_REGEX = /^[A-Za-z][A-Za-z0-9+.-]*:/
+const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/][^\r\n<>|?*"]+$/
+const WINDOWS_UNC_PATH_REGEX = /^\\\\[^\\/\r\n]+\\[^\\/\r\n]+(?:\\[^\r\n<>|?*"]+)*$/
+// File-path regex for non-Windows markdown anchor targets (POSIX absolute, home, relative, or bare filename).
+// Allows Unicode characters (e.g. CJK filenames) and spaces while rejecting URL schemes and invalid path chars.
 const FILE_PATH_TARGET_REGEX = new RegExp(
-  `^(?!https?://|mailto:|ftp://|data:)(?:/|~/|\./|\.\./|[A-Za-z0-9_][\\w\\-./@%]*)[\\w\\-./@%]*\\.(?:${FILE_EXTENSIONS_PATTERN})$`,
+  `^(?:/|~/|\\./|\\.\\./|\\.\\\\|\\.\\.\\\\|[^\\s<>:"|?*\\\\/])[^\\r\\n<>:"|?*]*\\.(?:${FILE_EXTENSIONS_PATTERN})$`,
   'i'
 )
 
@@ -280,5 +283,13 @@ export function hasLinks(text: string): boolean {
  * Used by click handlers to route local paths to onFileClick instead of onUrlClick.
  */
 export function isFilePathTarget(target: string): boolean {
-  return FILE_PATH_TARGET_REGEX.test(target.trim())
+  const trimmed = target.trim()
+  if (!trimmed) return false
+  if (WINDOWS_DRIVE_PATH_REGEX.test(trimmed) || WINDOWS_UNC_PATH_REGEX.test(trimmed)) {
+    return true
+  }
+  if (URI_SCHEME_REGEX.test(trimmed) || trimmed.startsWith('//')) {
+    return false
+  }
+  return FILE_PATH_TARGET_REGEX.test(trimmed)
 }

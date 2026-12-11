@@ -88,4 +88,16 @@ describe('PiAgent stderr ring buffer', () => {
     expect(recent.endsWith('y')).toBe(true)
     agent.destroy()
   })
+
+  it('appends non-routine stderr lines to unexpected exit messages', () => {
+    const agent = new PiAgent(createConfig())
+    record(agent, '[pi-server] Pi agent server starting\npanic(main thread): out of memory\n')
+    const formatted = (
+      agent as unknown as {
+        formatUnexpectedExitMessage: (code: number | null, signal: string | null) => string
+      }
+    ).formatUnexpectedExitMessage(3, null)
+    expect(formatted).toBe('Pi subprocess exited unexpectedly (code 3): panic(main thread): out of memory')
+    agent.destroy()
+  })
 })

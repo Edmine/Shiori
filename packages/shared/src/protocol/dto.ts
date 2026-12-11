@@ -18,7 +18,7 @@ import type {
 import type { PermissionMode } from '../agent/mode-types'
 import type { ThinkingLevel } from '../agent/thinking-levels'
 import type { BoundPr, PrMonitorState } from './pr-watch'
-import type { CustomEndpointConfig } from '../config/llm-connections'
+import type { ClaudeModelMapping, CustomEndpointConfig } from '../config/llm-connections'
 import type {
   AuthRequest as SharedAuthRequest,
   CredentialInputMode as SharedCredentialInputMode,
@@ -663,6 +663,15 @@ export interface LlmConnectionSetup {
   updateOnly?: boolean
   /** Custom endpoint protocol for arbitrary OpenAI/Anthropic-compatible APIs */
   customEndpoint?: CustomEndpointConfig
+  /**
+   * When true, keep providerType='anthropic' with a custom baseUrl so requests run
+   * through the bundled Claude Code CLI subprocess (compatible with CC-locked relays).
+   */
+  claudeCodeKernel?: boolean
+  /** Auth header style for Claude Code custom endpoints (ANTHROPIC_API_KEY vs ANTHROPIC_AUTH_TOKEN). */
+  claudeAuthHeader?: 'api_key' | 'bearer_token'
+  /** CC-Switch style model tier mapping for Claude Code custom endpoints. */
+  claudeModelMapping?: ClaudeModelMapping
   /** IAM credentials for Pi+Bedrock (piAuthProvider='amazon-bedrock') connections */
   iamCredentials?: {
     accessKeyId: string
@@ -693,10 +702,36 @@ export interface TestLlmConnectionParams {
   piAuthProvider?: string
   /** Optional custom endpoint protocol hint so setup tests mirror runtime routing */
   customEndpoint?: CustomEndpointConfig
+  /** When true, test through the bundled Claude Code CLI subprocess against baseUrl. */
+  claudeCodeKernel?: boolean
+  /** Auth header style for Claude Code custom endpoints. */
+  claudeAuthHeader?: 'api_key' | 'bearer_token'
+  /** CC-Switch style model tier mapping for Claude Code custom endpoints. */
+  claudeModelMapping?: ClaudeModelMapping
 }
 
 export interface TestLlmConnectionResult {
   success: boolean
+  error?: string
+}
+
+export interface FetchCustomEndpointModelsParams {
+  baseUrl: string
+  apiKey?: string
+  /** Connection slug when editing an existing connection (resolves masked placeholder to stored key). */
+  connectionSlug?: string
+  protocol?: 'openai-completions' | 'anthropic-messages' | 'claude-code'
+  claudeAuthHeader?: 'api_key' | 'bearer_token'
+}
+
+export interface CustomEndpointModelEntry {
+  id: string
+  displayName?: string
+}
+
+export interface FetchCustomEndpointModelsResult {
+  success: boolean
+  models: CustomEndpointModelEntry[]
   error?: string
 }
 

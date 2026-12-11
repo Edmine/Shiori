@@ -13,10 +13,11 @@
  */
 
 import { isLocalMcpEnabled } from '../../workspaces/storage.ts';
-import { formatPreferencesForPrompt, getPersistedCreativeLens } from '../../config/preferences.ts';
+import { formatPreferencesForPrompt, getPersistedCreativeLens, getPersistedCustomCreativeLens } from '../../config/preferences.ts';
 import { formatSessionState } from '../mode-manager.ts';
 import { getDateTimeContext, getWorkingDirectoryContext } from '../../prompts/system.ts';
 import { formatCreativeLensPrompt } from '../../prompts/creative-lenses.ts';
+import { sanitizePromptBody } from '../../prompts/prompt-sanitize.ts';
 import {
   formatStableGitDeveloperContext,
   formatVolatileGitDeveloperContext,
@@ -145,7 +146,13 @@ export class PromptBuilder {
     // Active creative lens (non-coding sessions only) — read per turn so switching
     // lenses in the composer takes effect immediately without busting prompt cache.
     if (this.config.agentProfile !== 'coding') {
-      const lensBlock = formatCreativeLensPrompt(getPersistedCreativeLens());
+      const lens = getPersistedCreativeLens();
+      // The custom lens body is user-authored free text — sanitize it so a pasted
+      // prompt can't smuggle a closing </creative_lens> or fake system tags.
+      const customGuidance = lens === 'custom'
+        ? sanitizePromptBody(getPersistedCustomCreativeLens().guidance ?? '', ['creative_lens'])
+        : undefined;
+      const lensBlock = formatCreativeLensPrompt(lens, customGuidance);
       if (lensBlock) {
         parts.push(lensBlock.trim());
       }

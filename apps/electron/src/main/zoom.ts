@@ -4,6 +4,8 @@ import {
   setPersistedDefaultZoomLevel,
   getPersistedCreativeLens,
   setPersistedCreativeLens,
+  getPersistedCustomCreativeLens,
+  setPersistedCustomCreativeLens,
 } from '@craft-agent/shared/config'
 import { isCreativeLensId, type CreativeLensId } from '@craft-agent/shared/prompts/creative-lenses'
 import { normalizeZoomLevel } from '../shared/zoom'
@@ -43,5 +45,15 @@ export function registerDefaultZoomIpc(appWindows: () => BrowserWindow[]): void 
     const normalized: CreativeLensId = isCreativeLensId(lens) ? lens : 'natural'
     setPersistedCreativeLens(normalized)
     return normalized
+  })
+  ipcMain.handle('creativeLens:getCustom', () => getPersistedCustomCreativeLens())
+  ipcMain.handle('creativeLens:setCustom', (_event, payload: unknown) => {
+    const raw = (payload ?? {}) as { name?: unknown; guidance?: unknown }
+    const lens = {
+      name: typeof raw.name === 'string' ? raw.name.slice(0, 80) : undefined,
+      guidance: typeof raw.guidance === 'string' ? raw.guidance.slice(0, 4000) : undefined,
+    }
+    setPersistedCustomCreativeLens(lens)
+    return getPersistedCustomCreativeLens()
   })
 }

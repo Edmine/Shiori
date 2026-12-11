@@ -205,9 +205,7 @@ function createComponents(
       const sanitized = trimmedHref ? defaultUrlTransform(trimmedHref) : ''
       const safeHref = sanitized ? sanitized : undefined
 
-      const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
-        e.preventDefault()
-
+      const resolveAnchorTarget = () => {
         // Some AI outputs include raw HTML anchors with empty href but path text content.
         // Fallback to the anchor text when href is missing/empty.
         const fallbackText = React.Children.toArray(children)
@@ -216,9 +214,16 @@ function createComponents(
           .trim()
 
         const target = trimmedHref || fallbackText
-        if (!target) return
+        if (!target) return null
 
-        const resolvedTarget = resolveMarkdownLinkTarget(target)
+        return resolveMarkdownLinkTarget(target)
+      }
+
+      const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+        e.preventDefault()
+
+        const resolvedTarget = resolveAnchorTarget()
+        if (!resolvedTarget) return
         if (resolvedTarget.kind === 'file' && onFileClick) {
           onFileClick(resolvedTarget.path, describeFileLinkClick(e))
         } else if (resolvedTarget.kind === 'url' && onUrlClick) {
@@ -226,10 +231,24 @@ function createComponents(
         }
       }
 
+      const handleContextMenu = (e: React.MouseEvent<HTMLAnchorElement>) => {
+        const resolvedTarget = resolveAnchorTarget()
+        if (resolvedTarget?.kind === 'file' && onFileClick) {
+          e.preventDefault()
+          e.stopPropagation()
+          onFileClick(resolvedTarget.path, {
+            anchor: { x: e.clientX, y: e.clientY, width: 0, height: 0 },
+            altKey: false,
+            contextMenu: true,
+          })
+        }
+      }
+
       return (
         <a
           href={safeHref}
           onClick={handleClick}
+          onContextMenu={handleContextMenu}
           className="cursor-pointer text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-current"
         >
           {children}

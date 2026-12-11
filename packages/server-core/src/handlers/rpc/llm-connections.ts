@@ -1,5 +1,5 @@
 import { RPC_CHANNELS, type LlmConnectionSetup } from '@craft-agent/shared/protocol'
-import { getLlmConnections, getLlmConnection, addLlmConnection, updateLlmConnection, deleteLlmConnection, getDefaultLlmConnection, setDefaultLlmConnection, touchLlmConnection, isCompatProvider, isAnthropicProvider, getDefaultModelsForConnection, getDefaultModelForConnection, type LlmConnection, type LlmConnectionWithStatus, toBedrockNativeId, deriveBedrockRegionPrefix } from '@craft-agent/shared/config'
+import { getLlmConnections, getLlmConnection, addLlmConnection, updateLlmConnection, deleteLlmConnection, getDefaultLlmConnection, setDefaultLlmConnection, touchLlmConnection, isCompatProvider, isAnthropicProvider, getDefaultModelsForConnection, getDefaultModelForConnection, normalizeClaudeModelMapping, type LlmConnection, type LlmConnectionWithStatus, toBedrockNativeId, deriveBedrockRegionPrefix } from '@craft-agent/shared/config'
 import { getCredentialManager } from '@craft-agent/shared/credentials'
 import { usesLegacyClaudeOAuthSlot } from '@craft-agent/shared/auth'
 import { setSetupDeferred } from '@craft-agent/shared/config/storage'
@@ -9,7 +9,7 @@ import {
   validateStoredBackendConnection,
 } from '@craft-agent/shared/agent/backend'
 import { getModelRefreshService } from '@craft-agent/server-core/model-fetchers'
-import { parseTestConnectionError, createBuiltInConnection, validateModelList, piAuthProviderDisplayName, validateSetupTestInput, setupTestRequiresApiKey, resolveCustomEndpointSetup, resolveSetupTestApiKey, maskApiKey, isMaskedApiKey, storeSetupOAuthToken, deleteConnectionCredentials, releaseLegacyClaudeSlot } from '@craft-agent/server-core/domain'
+import { parseTestConnectionError, createBuiltInConnection, validateModelList, piAuthProviderDisplayName, validateSetupTestInput, setupTestRequiresApiKey, resolveCustomEndpointSetup, resolveSetupTestApiKey, maskApiKey, isMaskedApiKey, storeSetupOAuthToken, deleteConnectionCredentials, releaseLegacyClaudeSlot, buildCustomModelsCandidateUrls, parseCustomModelsResponse } from '@craft-agent/server-core/domain'
 import { getWorkspaceOrThrow, buildBackendHostRuntimeContext } from '@craft-agent/server-core/handlers'
 import { pushTyped, type RpcServer } from '@craft-agent/server-core/transport'
 import type { HandlerDeps } from '../handler-deps'
@@ -41,6 +41,7 @@ export const HANDLED_CHANNELS = [
   RPC_CHANNELS.copilot.LOGOUT,
   RPC_CHANNELS.settings.SETUP_LLM_CONNECTION,
   RPC_CHANNELS.settings.TEST_LLM_CONNECTION_SETUP,
+  RPC_CHANNELS.settings.FETCH_CUSTOM_ENDPOINT_MODELS,
   RPC_CHANNELS.pi.GET_API_KEY_PROVIDERS,
   RPC_CHANNELS.pi.GET_PROVIDER_BASE_URL,
   RPC_CHANNELS.pi.GET_PROVIDER_MODELS,
@@ -87,11 +88,12 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
 
       const updates: Partial<LlmConnection> = {}
       const hasConfiguredBaseUrl = !!setup.baseUrl?.trim()
+      const isClaudeCodeCustom = !!setup.claudeCodeKernel && hasConfiguredBaseUrl
       if (setup.baseUrl !== undefined) {
         updates.baseUrl = setup.baseUrl?.trim() || undefined
 
         // Only mutate providerType for API key connections (not OAuth connections)
-        if (isAnthropicProvider(connection.providerType) && connection.authType !== 'oauth') {
+        if (!isClaudeCodeCustom && isAnthropicProvider(connection.providerType) && connection.authType !== 'oauth') {
           if (hasConfiguredBaseUrl) {
             updates.providerType = 'pi_compat'
             updates.authType = 'api_key_with_endpoint'
@@ -119,10 +121,43 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
         updates.modelSelectionMode = setup.modelSelectionMode
       }
 
-      const customEndpoint = hasConfiguredBaseUrl ? setup.customEndpoint : undefined
+      const customEndpoint = !isClaudeCodeCustom && hasConfiguredBaseUrl ? setup.customEndpoint : undefined
       const isCustomEndpointCompat = !!customEndpoint
-      if (customEndpoint) {
+      if (isClaudeCodeCustom) {
+        const normalizedMapping = normalizeClaudeModelMapping(setup.claudeModelMapping)
+        const mappedModels = [
+          normalizedMapping?.main,
+          normalizedMapping?.opus,
+          normalizedMapping?.sonnet,
+          normalizedMapping?.haiku,
+          ...(setup.models ?? []),
+        ]
+          .map(m => (typeof m === 'string' ? m.trim() : ''))
+          .filter(Boolean)
+        const dedupedModels = Array.from(new Set(mappedModels))
+
+        updates.providerType = 'anthropic'
+        updates.authType = setup.claudeAuthHeader === 'bearer_token' ? 'bearer_token' : 'api_key_with_endpoint'
+        updates.customEndpoint = undefined
+        updates.piAuthProvider = undefined
+        updates.modelSelectionMode = 'custom'
+        updates.claudeModelMapping = normalizedMapping
+        if (dedupedModels.length > 0) {
+          updates.models = dedupedModels
+          updates.defaultModel = normalizedMapping?.main || setup.defaultModel?.trim() || dedupedModels[0]
+        }
+        if (isNewConnection) {
+          let hostLabel = ''
+          try {
+            hostLabel = new URL(setup.baseUrl!.trim()).host
+          } catch {
+            // ignore invalid URL; fallback label used below
+          }
+          updates.name = hostLabel ? `Claude Code (${hostLabel})` : 'Claude Code (Custom)'
+        }
+      } else if (customEndpoint) {
         updates.customEndpoint = customEndpoint
+        updates.claudeModelMapping = undefined
         updates.providerType = 'pi_compat'
         const branch = resolveCustomEndpointSetup({
           baseUrl: setup.baseUrl ?? undefined,
@@ -143,6 +178,7 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
         // Only downgrade existing connections — new ones already have the correct
         // providerType from createBuiltInConnection().
         updates.customEndpoint = undefined
+        updates.claudeModelMapping = undefined
         if (connection.providerType === 'pi_compat' && connection.authType !== 'oauth' && !isNewConnection) {
           updates.providerType = 'pi'
           updates.authType = 'api_key'
@@ -151,7 +187,7 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
 
       // Pi API key flow: set piAuthProvider from setup data (e.g. 'anthropic', 'google', 'openai').
       // Skip when custom endpoint protocol is driving routing.
-      if (setup.piAuthProvider && !isCustomEndpointCompat) {
+      if (setup.piAuthProvider && !isCustomEndpointCompat && !isClaudeCodeCustom) {
         updates.piAuthProvider = setup.piAuthProvider
         // Update connection name to show the actual provider (e.g. "Craft Agents Backend (Google AI Studio)")
         const providerName = piAuthProviderDisplayName(setup.piAuthProvider)
@@ -331,7 +367,7 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
   // Unified connection test — uses the agent factory to spawn a real agent subprocess
   // and validate credentials via runMiniCompletion(). Same code path as actual chat.
   server.handle(RPC_CHANNELS.settings.TEST_LLM_CONNECTION_SETUP, async (_ctx, params: import('@craft-agent/shared/protocol').TestLlmConnectionParams): Promise<import('@craft-agent/shared/protocol').TestLlmConnectionResult> => {
-    const { provider, apiKey, baseUrl, model, piAuthProvider, customEndpoint, connectionSlug } = params
+    const { provider, apiKey, baseUrl, model, piAuthProvider, customEndpoint, claudeCodeKernel, claudeAuthHeader, claudeModelMapping, connectionSlug } = params
     const allowEmptyApiKey = !setupTestRequiresApiKey(baseUrl)
 
     // The edit form echoes the stored key back as the GET_API_KEY placeholder;
@@ -353,12 +389,13 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
       return { success: false, error: setupValidation.error }
     }
 
-    const hint = resolveSetupTestConnectionHint({ provider, baseUrl, piAuthProvider, customEndpoint })
-    deps.platform.logger?.info(`[testLlmConnectionSetup] Testing: provider=${provider}${piAuthProvider ? ` piAuth=${piAuthProvider}` : ''}${baseUrl ? ` baseUrl=${baseUrl}` : ''} hasCustomEndpoint=${!!customEndpoint} hintProvider=${hint.providerType}`)
+    const hint = resolveSetupTestConnectionHint({ provider, baseUrl, piAuthProvider, customEndpoint, claudeCodeKernel })
+    deps.platform.logger?.info(`[testLlmConnectionSetup] Testing: provider=${provider}${piAuthProvider ? ` piAuth=${piAuthProvider}` : ''}${baseUrl ? ` baseUrl=${baseUrl}` : ''} hasCustomEndpoint=${!!customEndpoint} claudeCodeKernel=${!!claudeCodeKernel} hintProvider=${hint.providerType}`)
 
     const startedAt = Date.now()
     try {
-      const testModel = model || getDefaultModelForConnection(provider, piAuthProvider)
+      const normalizedMapping = claudeCodeKernel ? normalizeClaudeModelMapping(claudeModelMapping) : undefined
+      const testModel = normalizedMapping?.main || model || getDefaultModelForConnection(provider, piAuthProvider)
       deps.platform.logger?.info(`[testLlmConnectionSetup] Resolved model: ${testModel}`)
       const result = await testBackendConnection({
         provider,
@@ -367,6 +404,10 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
         model: testModel,
         baseUrl,
         timeoutMs: 45000,
+        authType: claudeCodeKernel
+          ? (claudeAuthHeader === 'bearer_token' ? 'bearer_token' : 'api_key_with_endpoint')
+          : undefined,
+        claudeModelMapping: normalizedMapping,
         hostRuntime: buildBackendHostRuntimeContext(deps.platform),
         connection: hint,
       })
@@ -386,6 +427,98 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
       return { success: false, error: parseTestConnectionError(msg) }
     }
   })
+
+  // Live model discovery for custom / relay endpoints (/v1/models or /models)
+  server.handle(
+    RPC_CHANNELS.settings.FETCH_CUSTOM_ENDPOINT_MODELS,
+    async (
+      _ctx,
+      params: import('@craft-agent/shared/protocol').FetchCustomEndpointModelsParams,
+    ): Promise<import('@craft-agent/shared/protocol').FetchCustomEndpointModelsResult> => {
+      const candidateUrls = buildCustomModelsCandidateUrls(params.baseUrl || '')
+      if (candidateUrls.length === 0) {
+        return { success: false, models: [], error: 'Invalid Base URL' }
+      }
+
+      const keyResolution = await resolveSetupTestApiKey(
+        {
+          apiKey: params.apiKey ?? '',
+          connectionSlug: params.connectionSlug,
+          allowEmptyApiKey: true,
+        },
+        (slug) => getCredentialManager().getLlmApiKey(slug),
+      )
+      if (!keyResolution.ok) {
+        return { success: false, models: [], error: keyResolution.error }
+      }
+      const key = keyResolution.apiKey.trim()
+
+      const isAnthropicStyle = params.protocol === 'claude-code' || params.protocol === 'anthropic-messages'
+      const authHeaderVariants: Array<Record<string, string>> = []
+      if (key) {
+        if (isAnthropicStyle && params.claudeAuthHeader === 'api_key') {
+          authHeaderVariants.push({ 'x-api-key': key })
+          authHeaderVariants.push({ Authorization: `Bearer ${key}` })
+        } else if (isAnthropicStyle) {
+          authHeaderVariants.push({ Authorization: `Bearer ${key}` })
+          authHeaderVariants.push({ 'x-api-key': key })
+        } else {
+          authHeaderVariants.push({ Authorization: `Bearer ${key}` })
+        }
+      } else {
+        authHeaderVariants.push({})
+      }
+
+      let lastError = 'Failed to fetch models'
+      for (const url of candidateUrls) {
+        for (let attemptIdx = 0; attemptIdx < authHeaderVariants.length; attemptIdx++) {
+          const authHeaders = authHeaderVariants[attemptIdx]!
+          const controller = new AbortController()
+          const timeout = setTimeout(() => controller.abort(), 12000)
+          try {
+            const headers: Record<string, string> = {
+              Accept: 'application/json',
+              ...(isAnthropicStyle ? { 'anthropic-version': '2023-06-01' } : {}),
+              ...(params.protocol === 'claude-code' ? { 'User-Agent': 'claude-cli/2.1.0 (external, cli)' } : {}),
+              ...authHeaders,
+            }
+            const response = await fetch(url, {
+              method: 'GET',
+              headers,
+              signal: controller.signal,
+            })
+
+            if (response.ok) {
+              const payload = await response.json().catch(() => null)
+              const models = parseCustomModelsResponse(payload)
+              if (models.length > 0) {
+                return { success: true, models }
+              }
+              lastError = 'Endpoint returned an empty model list'
+              break
+            }
+
+            const text = await response.text().catch(() => '')
+            lastError = parseTestConnectionError(`${response.status} ${text.slice(0, 300)}`)
+            // Only retry with alternate auth header on 401/403
+            if (response.status !== 401 && response.status !== 403) {
+              break
+            }
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error)
+            lastError = msg.toLowerCase().includes('abort')
+              ? 'Request timed out while fetching models'
+              : parseTestConnectionError(msg)
+            break
+          } finally {
+            clearTimeout(timeout)
+          }
+        }
+      }
+
+      return { success: false, models: [], error: lastError }
+    },
+  )
 
   // ============================================================
   // Pi Provider Discovery (main process only — Pi SDK can't run in renderer)

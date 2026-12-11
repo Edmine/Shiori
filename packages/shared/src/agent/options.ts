@@ -188,6 +188,11 @@ export const CLAUDE_AUTH_ENV_KEYS = [
     'ANTHROPIC_API_KEY',
     'ANTHROPIC_AUTH_TOKEN',
     'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_SMALL_FAST_MODEL',
     'ANTHROPIC_UNIX_SOCKET',
     'CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR',
     'CLAUDE_CODE_OAUTH_TOKEN',
@@ -279,7 +284,7 @@ export function buildClaudeSubprocessEnv(
 }
 
 /** A base URL that is not Anthropic's own API (an Anthropic-compatible gateway or local runtime). */
-function isThirdPartyBaseUrl(baseUrl: string | undefined): boolean {
+export function isThirdPartyBaseUrl(baseUrl: string | undefined): boolean {
     if (!baseUrl?.trim()) return false;
     try {
         const host = new URL(baseUrl.trim()).hostname.toLowerCase();

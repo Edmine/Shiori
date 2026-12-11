@@ -57,10 +57,13 @@ function getBuildDefines(): string[] {
     "CRAFT_DEV_RUNTIME",
   ];
 
-  return definedVars.map((varName) => {
-    const value = process.env[varName] || "";
-    return `--define:process.env.${varName}="${value}"`;
-  });
+  // Skip unset vars entirely: an empty-string define (`--define:process.env.X=""`)
+  // contains cmd.exe special characters that Node's spawn validation rejects when
+  // invoking bun (.cmd shim) on Windows. Consumers all truthiness-check the value,
+  // so `undefined` behaves identically to `""`.
+  return definedVars
+    .filter((varName) => !!process.env[varName])
+    .map((varName) => `--define:process.env.${varName}="${process.env[varName]}"`);
 }
 
 // Wait for file to stabilize (no size changes)

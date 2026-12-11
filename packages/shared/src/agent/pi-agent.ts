@@ -1837,6 +1837,29 @@ export class PiAgent extends BaseAgent {
   /**
    * Handle subprocess exit.
    */
+  private formatUnexpectedExitMessage(code: number | null, signal: string | null): string {
+    const exitReason = signal ? `signal ${signal}` : `code ${code}`;
+    const base = `Pi subprocess exited unexpectedly (${exitReason})`;
+    const rawStderr = this.getRecentStderr().trim();
+    if (!rawStderr) {
+      return base;
+    }
+
+    const lines = rawStderr
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    const nonRoutine = lines.filter(line => !line.startsWith('[pi-server]'));
+    const selected = (nonRoutine.length > 0 ? nonRoutine : lines).slice(-4);
+    if (selected.length === 0) {
+      return base;
+    }
+
+    const summary = selected.join(' | ');
+    const capped = summary.length > 400 ? `${summary.slice(0, 397)}...` : summary;
+    return `${base}: ${capped}`;
+  }
+
   private handleSubprocessExit(code: number | null, signal: string | null): void {
     this.debug(`Pi subprocess exited: code=${code}, signal=${signal}`);
 
@@ -1846,41 +1869,41 @@ export class PiAgent extends BaseAgent {
     this.subprocessReady = null;
     this.subprocessReadyResolve = null;
 
+    const unexpectedExitMessage = this.formatUnexpectedExitMessage(code, signal);
+
     // If we were processing, emit error + complete
     if (this._isProcessing) {
-      const exitReason = signal ? `signal ${signal}` : `code ${code}`;
       this.eventQueue.enqueue({
         type: 'error',
-        message: `Pi subprocess exited unexpectedly (${exitReason})`,
+        message: unexpectedExitMessage,
       });
       this.eventQueue.complete();
     }
 
     // Reject utility calls and clear their deadline timers.
-    const exitReason = signal ? `signal ${signal}` : `code ${code}`;
     this.rejectAllPendingEphemeral(
-      new Error(`Pi subprocess exited unexpectedly (${exitReason})`),
+      new Error(unexpectedExitMessage),
     );
 
     // Reject pending ensure_session_ready requests
     for (const [, pending] of this.pendingEnsureSessionReady) {
-      pending.reject(new Error(`Pi subprocess exited unexpectedly (${exitReason})`));
+      pending.reject(new Error(unexpectedExitMessage));
     }
     this.pendingEnsureSessionReady.clear();
 
     // Reject pending compact/toggle requests
     for (const [, pending] of this.pendingCompactions) {
-      pending.reject(new Error(`Pi subprocess exited unexpectedly (${exitReason})`));
+      pending.reject(new Error(unexpectedExitMessage));
     }
     this.pendingCompactions.clear();
 
     for (const [, pending] of this.pendingAutoCompactionToggles) {
-      pending.reject(new Error(`Pi subprocess exited unexpectedly (${exitReason})`));
+      pending.reject(new Error(unexpectedExitMessage));
     }
     this.pendingAutoCompactionToggles.clear();
 
     for (const [, pending] of this.pendingRuntimeConfigUpdates) {
-      pending.reject(new Error(`Pi subprocess exited unexpectedly (${exitReason})`));
+      pending.reject(new Error(unexpectedExitMessage));
     }
     this.pendingRuntimeConfigUpdates.clear();
 

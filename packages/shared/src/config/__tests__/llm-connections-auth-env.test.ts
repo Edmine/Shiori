@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import type { LlmConnection } from '../storage.ts'
 import {
   clearClaudeBedrockRoutingEnvVars,
+  getMiniModel,
   resolveAuthEnvVars,
   resetManagedAnthropicAuthEnvVars,
 } from '../llm-connections.ts'
@@ -11,6 +12,14 @@ const ENV_KEYS = [
   'AWS_BEARER_TOKEN_BEDROCK',
   'ANTHROPIC_BEDROCK_BASE_URL',
   'AWS_REGION',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
 ] as const
 
 const originalEnv = new Map<string, string | undefined>(
@@ -107,5 +116,159 @@ describe('Bedrock auth env handling', () => {
     } else {
       expect(process.env.AWS_REGION).toBe(originalRegion)
     }
+  })
+})
+
+describe('Claude Code custom relay auth env handling', () => {
+  it('maps anthropic bearer_token to ANTHROPIC_AUTH_TOKEN with ANTHROPIC_BASE_URL', async () => {
+    const connection: LlmConnection = {
+      slug: 'cc-relay-bearer',
+      name: 'CC Relay',
+      providerType: 'anthropic',
+      authType: 'bearer_token',
+      baseUrl: 'https://cc-relay.example.com',
+      createdAt: Date.now(),
+    }
+    const credentialManager = {
+      getLlmApiKey: async () => 'sk-relay-bearer-123',
+    }
+
+    const result = await resolveAuthEnvVars(
+      connection,
+      connection.slug,
+      credentialManager as any,
+      async () => ({}),
+    )
+
+    expect(result.success).toBe(true)
+    expect(result.envVars).toEqual({
+      ANTHROPIC_BASE_URL: 'https://cc-relay.example.com',
+      ANTHROPIC_AUTH_TOKEN: 'sk-relay-bearer-123',
+    })
+    expect(result.envVars.ANTHROPIC_API_KEY).toBeUndefined()
+  })
+
+  it('maps anthropic api_key_with_endpoint to ANTHROPIC_API_KEY with ANTHROPIC_BASE_URL', async () => {
+    const connection: LlmConnection = {
+      slug: 'cc-relay-apikey',
+      name: 'CC Relay',
+      providerType: 'anthropic',
+      authType: 'api_key_with_endpoint',
+      baseUrl: 'https://cc-relay.example.com',
+      createdAt: Date.now(),
+    }
+    const credentialManager = {
+      getLlmApiKey: async () => 'sk-relay-key-456',
+    }
+
+    const result = await resolveAuthEnvVars(
+      connection,
+      connection.slug,
+      credentialManager as any,
+      async () => ({}),
+    )
+
+    expect(result.success).toBe(true)
+    expect(result.envVars).toEqual({
+      ANTHROPIC_BASE_URL: 'https://cc-relay.example.com',
+      ANTHROPIC_API_KEY: 'sk-relay-key-456',
+    })
+    expect(result.envVars.ANTHROPIC_AUTH_TOKEN).toBeUndefined()
+  })
+
+  it('resetManagedAnthropicAuthEnvVars clears ANTHROPIC_AUTH_TOKEN', () => {
+    process.env.ANTHROPIC_AUTH_TOKEN = 'temporary-token'
+    resetManagedAnthropicAuthEnvVars()
+    expect(process.env.ANTHROPIC_AUTH_TOKEN).toBe(originalEnv.get('ANTHROPIC_AUTH_TOKEN'))
+  })
+
+  it('injects CC-Switch style claudeModelMapping env vars for all slots', async () => {
+    const connection: LlmConnection = {
+      slug: 'cc-relay-mapped',
+      name: 'CC Relay Mapped',
+      providerType: 'anthropic',
+      authType: 'bearer_token',
+      baseUrl: 'https://cc-relay.example.com',
+      claudeModelMapping: {
+        main: 'claude-sonnet-4-6',
+        opus: 'claude-opus-4-6',
+        sonnet: 'claude-sonnet-4-6',
+        haiku: 'claude-haiku-4-5-20251001',
+      },
+      createdAt: Date.now(),
+    }
+    const credentialManager = {
+      getLlmApiKey: async () => 'sk-mapped',
+    }
+
+    const result = await resolveAuthEnvVars(
+      connection,
+      connection.slug,
+      credentialManager as any,
+      async () => ({}),
+    )
+
+    expect(result.success).toBe(true)
+    expect(result.envVars).toEqual({
+      ANTHROPIC_BASE_URL: 'https://cc-relay.example.com',
+      ANTHROPIC_AUTH_TOKEN: 'sk-mapped',
+      ANTHROPIC_MODEL: 'claude-sonnet-4-6',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-4-6',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-4-6',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'claude-haiku-4-5-20251001',
+      ANTHROPIC_SMALL_FAST_MODEL: 'claude-haiku-4-5-20251001',
+    })
+    expect(getMiniModel(connection)).toBe('claude-haiku-4-5-20251001')
+  })
+
+  it('falls back empty Opus/Sonnet/Haiku mapping slots to main model', async () => {
+    const connection: LlmConnection = {
+      slug: 'cc-relay-single',
+      name: 'CC Relay Single',
+      providerType: 'anthropic',
+      authType: 'bearer_token',
+      baseUrl: 'https://cc-relay.example.com',
+      claudeModelMapping: {
+        main: 'glm-4.7',
+      },
+      createdAt: Date.now(),
+    }
+    const credentialManager = {
+      getLlmApiKey: async () => 'sk-single',
+    }
+
+    const result = await resolveAuthEnvVars(
+      connection,
+      connection.slug,
+      credentialManager as any,
+      async () => ({}),
+    )
+
+    expect(result.success).toBe(true)
+    expect(result.envVars).toEqual({
+      ANTHROPIC_BASE_URL: 'https://cc-relay.example.com',
+      ANTHROPIC_AUTH_TOKEN: 'sk-single',
+      ANTHROPIC_MODEL: 'glm-4.7',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'glm-4.7',
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'glm-4.7',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'glm-4.7',
+      ANTHROPIC_SMALL_FAST_MODEL: 'glm-4.7',
+    })
+  })
+
+  it('resetManagedAnthropicAuthEnvVars clears Claude model mapping env vars', () => {
+    process.env.ANTHROPIC_MODEL = 'glm-4.7'
+    process.env.ANTHROPIC_DEFAULT_OPUS_MODEL = 'glm-4.7'
+    process.env.ANTHROPIC_DEFAULT_SONNET_MODEL = 'glm-4.7'
+    process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL = 'glm-4.7'
+    process.env.ANTHROPIC_SMALL_FAST_MODEL = 'glm-4.7'
+
+    resetManagedAnthropicAuthEnvVars()
+
+    expect(process.env.ANTHROPIC_MODEL).toBe(originalEnv.get('ANTHROPIC_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_OPUS_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_SONNET_MODEL'))
+    expect(process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(originalEnv.get('ANTHROPIC_DEFAULT_HAIKU_MODEL'))
+    expect(process.env.ANTHROPIC_SMALL_FAST_MODEL).toBe(originalEnv.get('ANTHROPIC_SMALL_FAST_MODEL'))
   })
 })

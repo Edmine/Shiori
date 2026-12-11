@@ -2903,9 +2903,11 @@ export function updateLlmConnection(slug: string, updates: Partial<Omit<LlmConne
     defaultModel: updates.defaultModel !== undefined ? updates.defaultModel : existing.defaultModel,
     modelSelectionMode: updates.modelSelectionMode !== undefined ? updates.modelSelectionMode : existing.modelSelectionMode,
     // Pi auth provider
-    piAuthProvider: updates.piAuthProvider !== undefined ? updates.piAuthProvider : existing.piAuthProvider,
+    piAuthProvider: 'piAuthProvider' in updates ? updates.piAuthProvider : existing.piAuthProvider,
     // Custom endpoint protocol (Anthropic/OpenAI compatible)
-    customEndpoint: updates.customEndpoint !== undefined ? updates.customEndpoint : existing.customEndpoint,
+    customEndpoint: 'customEndpoint' in updates ? updates.customEndpoint : existing.customEndpoint,
+    // CC-Switch style model tier mapping for Claude Code custom endpoints
+    claudeModelMapping: 'claudeModelMapping' in updates ? updates.claudeModelMapping : existing.claudeModelMapping,
     // Mid-stream send behavior (steer vs queue) — read via resolveMidStreamBehavior()
     midStreamBehavior: updates.midStreamBehavior !== undefined ? updates.midStreamBehavior : existing.midStreamBehavior,
     // Resolved Anthropic OAuth identity (issue #838) — preserved across unrelated saves

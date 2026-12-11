@@ -298,6 +298,7 @@ const EXPECTED_CHANNELS: string[] = [
   'settings:cfDeleteRelay',
   'settings:cfDeployRelay',
   'settings:cfVerifyToken',
+  'settings:fetchCustomEndpointModels',
   'settings:getAutoCompactWindow',
   'settings:getDefaultThinkingLevel',
   'settings:getNetworkProxy',

@@ -5,6 +5,8 @@ import {
   validateModelList,
   validateSetupTestInput,
   BUILT_IN_CONNECTION_TEMPLATES,
+  buildCustomModelsCandidateUrls,
+  parseCustomModelsResponse,
 } from '@craft-agent/server-core/domain'
 import type { ModelDefinition } from '@craft-agent/shared/config/models'
 
@@ -217,6 +219,12 @@ describe('parseTestConnectionError', () => {
     expect(result).toContain('does not have permission')
   })
 
+  it('preserves relay detail on 403 errors when present', () => {
+    const result = parseTestConnectionError('403 {"error":{"message":"Model claude-opus-5-5 is not enabled for this group"}}')
+    expect(result).toContain('does not have permission')
+    expect(result).toContain('Model claude-opus-5-5 is not enabled for this group')
+  })
+
   it('maps provider mismatch API key errors to actionable guidance', () => {
     const result = parseTestConnectionError('No API key found for huggingface. Use /login or set an API key environment variable.')
     expect(result).toContain('Provider mismatch during setup')
@@ -231,5 +239,39 @@ describe('parseTestConnectionError', () => {
   it('passes through short unknown errors as-is', () => {
     const result = parseTestConnectionError('Something went wrong')
     expect(result).toBe('Something went wrong')
+  })
+})
+
+describe('custom endpoint model discovery helpers', () => {
+  it('builds candidate /v1/models and /models URLs', () => {
+    expect(buildCustomModelsCandidateUrls('https://relay.example.com/')).toEqual([
+      'https://relay.example.com/v1/models',
+      'https://relay.example.com/models',
+    ])
+    expect(buildCustomModelsCandidateUrls('https://relay.example.com/v1')).toEqual([
+      'https://relay.example.com/v1/models',
+    ])
+    expect(buildCustomModelsCandidateUrls('https://relay.example.com/v1/models')).toEqual([
+      'https://relay.example.com/v1/models',
+    ])
+    expect(buildCustomModelsCandidateUrls('not-a-url')).toEqual([])
+  })
+
+  it('parses OpenAI, Anthropic, and plain-array model list payloads', () => {
+    expect(parseCustomModelsResponse({
+      data: [
+        { id: 'claude-sonnet-4-6', display_name: 'Claude Sonnet 4.6' },
+        { id: 'claude-sonnet-4-6' },
+        { id: 'glm-4.7' },
+      ],
+    })).toEqual([
+      { id: 'claude-sonnet-4-6', displayName: 'Claude Sonnet 4.6' },
+      { id: 'glm-4.7' },
+    ])
+
+    expect(parseCustomModelsResponse({ models: ['deepseek-chat', { name: 'kimi-k2.5' }] })).toEqual([
+      { id: 'deepseek-chat' },
+      { id: 'kimi-k2.5' },
+    ])
   })
 })

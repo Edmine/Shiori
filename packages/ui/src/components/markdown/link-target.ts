@@ -63,6 +63,11 @@ export function resolveMarkdownLinkTarget(target: string): ResolvedMarkdownLinkT
     return { kind: 'file', path: decodeFilePath(trimmed) }
   }
 
+  const decoded = decodeFilePath(trimmed)
+  if (decoded !== trimmed && isFilePathTarget(decoded)) {
+    return { kind: 'file', path: decoded }
+  }
+
   return { kind: 'url', url: trimmed }
 }
 
@@ -79,6 +84,8 @@ export interface FileLinkClick {
   anchor: { x: number; y: number; width: number; height: number }
   /** ⌥/Alt held: open the file right away instead of offering choices. */
   altKey: boolean
+  /** Triggered from a contextmenu (right-click) event on a file link. */
+  contextMenu?: boolean
 }
 
 /**

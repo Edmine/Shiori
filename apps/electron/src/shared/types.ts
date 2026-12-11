@@ -217,6 +217,8 @@ import type {
   LlmConnectionSetup,
   TestLlmConnectionParams,
   TestLlmConnectionResult,
+  FetchCustomEndpointModelsParams,
+  FetchCustomEndpointModelsResult,
   SkillFile,
   SessionFile,
   OAuthResult,
@@ -308,6 +310,10 @@ export interface ElectronAPI {
   getCreativeLens?(): Promise<string>
   /** Persists the active Shiori creative lens so subsequent turns inject it into prompt context. */
   setCreativeLens?(lens: string): Promise<string>
+  /** Reads the user-authored custom creative lens (name + guidance). */
+  getCustomCreativeLens?(): Promise<{ name?: string; guidance?: string }>
+  /** Persists the user-authored custom creative lens. */
+  setCustomCreativeLens?(lens: { name?: string; guidance?: string }): Promise<{ name?: string; guidance?: string }>
   invokeOnServer(url: string, token: string, channel: string, ...args: any[]): Promise<any>
 
   // Remote session transfer (main-process orchestrated, supports chunked upload)
@@ -486,6 +492,8 @@ export interface ElectronAPI {
   setupLlmConnection(setup: LlmConnectionSetup): Promise<{ success: boolean; error?: string }>
   /** Unified connection test — spawns a lightweight agent subprocess to validate credentials */
   testLlmConnectionSetup(params: TestLlmConnectionParams): Promise<TestLlmConnectionResult>
+  /** Fetch available model IDs from a custom/relay endpoint (/v1/models or /models) */
+  fetchCustomEndpointModels(params: FetchCustomEndpointModelsParams): Promise<FetchCustomEndpointModelsResult>
   // Pi provider discovery (main process only — Pi SDK can't run in renderer)
   getPiApiKeyProviders(): Promise<Array<{ key: string; label: string; placeholder: string }>>
   getPiProviderBaseUrl(provider: string): Promise<string | undefined>

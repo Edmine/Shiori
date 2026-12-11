@@ -120,6 +120,24 @@ export interface CustomEndpointConfig {
 }
 
 /**
+ * CC-Switch style model tier mapping for custom Claude Code endpoints.
+ * Maps Claude Code's internal model env vars (`ANTHROPIC_MODEL`,
+ * `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
+ * `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`) to the
+ * actual model IDs served by a third-party relay.
+ */
+export interface ClaudeModelMapping {
+  /** ANTHROPIC_MODEL — primary / default model ID on the relay */
+  main?: string;
+  /** ANTHROPIC_DEFAULT_OPUS_MODEL */
+  opus?: string;
+  /** ANTHROPIC_DEFAULT_SONNET_MODEL */
+  sonnet?: string;
+  /** ANTHROPIC_DEFAULT_HAIKU_MODEL and ANTHROPIC_SMALL_FAST_MODEL */
+  haiku?: string;
+}
+
+/**
  * Per-connection behavior when the user sends a message while the agent is
  * still streaming/processing a previous turn.
  *
@@ -187,6 +205,12 @@ export interface LlmConnection {
    * Determines which streaming adapter the Pi SDK uses for requests.
    */
   customEndpoint?: CustomEndpointConfig;
+
+  /**
+   * CC-Switch style model mapping for custom Claude Code endpoints.
+   * Only used by Anthropic/Claude Code connections.
+   */
+  claudeModelMapping?: ClaudeModelMapping;
 
   /**
    * Behavior when the user sends a message while the agent is still streaming.
@@ -266,8 +290,10 @@ export function isDeniedMiniModelId(modelId: string, piAuthProvider?: string): b
  * Used for mini agent, title generation, and mini completions.
  */
 export function getMiniModel(
-  connection: Pick<LlmConnection, 'models' | 'providerType' | 'piAuthProvider'>,
+  connection: Pick<LlmConnection, 'models' | 'providerType' | 'piAuthProvider' | 'claudeModelMapping'>,
 ): string | undefined {
+  const mappedHaiku = connection.claudeModelMapping?.haiku?.trim();
+  if (mappedHaiku) return mappedHaiku;
   return findSmallModel(connection);
 }
 
@@ -820,7 +846,7 @@ export function isValidProviderAuthCombination(
   authType: LlmAuthType
 ): boolean {
   const validCombinations: Record<LlmProviderType, LlmAuthType[]> = {
-    anthropic: ['api_key', 'oauth'],
+    anthropic: ['api_key', 'api_key_with_endpoint', 'bearer_token', 'oauth'],
     pi: ['api_key', 'oauth', 'iam_credentials', 'environment', 'none'],
     pi_compat: ['api_key_with_endpoint', 'none'],
   };
@@ -1045,10 +1071,66 @@ const CLAUDE_BEDROCK_ROUTING_ENV_KEY_SET = new Set<string>(
   CLAUDE_BEDROCK_ROUTING_ENV_KEYS,
 )
 
+export const CLAUDE_MODEL_MAPPING_ENV_KEYS = [
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
+] as const
+
+/**
+ * Trim and strip blank slots from a ClaudeModelMapping object.
+ * Returns undefined if all slots are empty.
+ */
+export function normalizeClaudeModelMapping(
+  mapping?: ClaudeModelMapping | null,
+): ClaudeModelMapping | undefined {
+  if (!mapping) return undefined;
+  const main = mapping.main?.trim() || undefined;
+  const opus = mapping.opus?.trim() || undefined;
+  const sonnet = mapping.sonnet?.trim() || undefined;
+  const haiku = mapping.haiku?.trim() || undefined;
+  if (!main && !opus && !sonnet && !haiku) return undefined;
+  return {
+    ...(main ? { main } : {}),
+    ...(opus ? { opus } : {}),
+    ...(sonnet ? { sonnet } : {}),
+    ...(haiku ? { haiku } : {}),
+  };
+}
+
+/**
+ * Resolve Claude Code model-mapping environment variables from a mapping config
+ * (and optional fallback model ID for blank tier slots on custom relays).
+ */
+export function resolveClaudeModelMappingEnvVars(
+  mapping?: ClaudeModelMapping | null,
+  fallbackModel?: string,
+): Record<string, string> {
+  const normalized = normalizeClaudeModelMapping(mapping);
+  const main = normalized?.main || fallbackModel?.trim() || '';
+  const opus = normalized?.opus || main;
+  const sonnet = normalized?.sonnet || main;
+  const haiku = normalized?.haiku || main;
+
+  const envVars: Record<string, string> = {};
+  if (main) envVars.ANTHROPIC_MODEL = main;
+  if (opus) envVars.ANTHROPIC_DEFAULT_OPUS_MODEL = opus;
+  if (sonnet) envVars.ANTHROPIC_DEFAULT_SONNET_MODEL = sonnet;
+  if (haiku) {
+    envVars.ANTHROPIC_DEFAULT_HAIKU_MODEL = haiku;
+    envVars.ANTHROPIC_SMALL_FAST_MODEL = haiku;
+  }
+  return envVars;
+}
+
 const MANAGED_ANTHROPIC_AUTH_ENV_KEYS = [
   'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
   'CLAUDE_CODE_OAUTH_TOKEN',
   'ANTHROPIC_BASE_URL',
+  ...CLAUDE_MODEL_MAPPING_ENV_KEYS,
   ...CLAUDE_BEDROCK_ROUTING_ENV_KEYS,
   'AWS_REGION',
   'AWS_ACCESS_KEY_ID',
@@ -1145,9 +1227,30 @@ export async function resolveAuthEnvVars(
     envVars.ANTHROPIC_BASE_URL = connection.baseUrl;
   }
 
+  // Inject CC-Switch style Claude Code model mapping env vars when configured
+  // (or when a custom baseUrl has an explicit defaultModel so internal Claude Code
+  // tier calls never fall back to unsupported official model IDs).
+  const normalizedMapping = normalizeClaudeModelMapping(connection.claudeModelMapping);
+  if (normalizedMapping || (connection.baseUrl && connection.defaultModel?.trim())) {
+    Object.assign(
+      envVars,
+      resolveClaudeModelMappingEnvVars(normalizedMapping, connection.defaultModel),
+    );
+  }
+
   const authType = connection.authType;
 
-  if (authType === 'api_key' || authType === 'api_key_with_endpoint' || authType === 'bearer_token') {
+  if (authType === 'bearer_token') {
+    const apiKey = await credentialManager.getLlmApiKey(connectionSlug);
+    if (apiKey) {
+      envVars.ANTHROPIC_AUTH_TOKEN = apiKey;
+    } else if (connection.baseUrl) {
+      // Keyless provider (e.g. local relay)
+      envVars.ANTHROPIC_AUTH_TOKEN = 'not-needed';
+    } else {
+      return { envVars, success: false, warning: `No API key found for: ${connectionSlug}` };
+    }
+  } else if (authType === 'api_key' || authType === 'api_key_with_endpoint') {
     const apiKey = await credentialManager.getLlmApiKey(connectionSlug);
     if (apiKey) {
       envVars.ANTHROPIC_API_KEY = apiKey;

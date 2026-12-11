@@ -6,7 +6,7 @@
  * and UI lens selectors.
  */
 
-export type CreativeLensId = 'natural' | 'poetic' | 'operatic' | 'atelier' | 'avant-garde';
+export type CreativeLensId = 'natural' | 'poetic' | 'operatic' | 'atelier' | 'avant-garde' | 'custom';
 
 export const CREATIVE_LENS_IDS: readonly CreativeLensId[] = [
   'natural',
@@ -14,6 +14,7 @@ export const CREATIVE_LENS_IDS: readonly CreativeLensId[] = [
   'operatic',
   'atelier',
   'avant-garde',
+  'custom',
 ] as const;
 
 export interface CreativeLensDefinition {
@@ -95,6 +96,15 @@ export const CREATIVE_LENSES: Record<CreativeLensId, CreativeLensDefinition> = {
       '- **Interactive Lab**: Render an immediately playable `shiori-ui` experiment directly in the chat with live parameter controls so the user can feel the interaction right away.',
     ].join('\n'),
   },
+  custom: {
+    id: 'custom',
+    name: 'Custom',
+    zhName: '自定义',
+    tagline: 'Your own creative direction — a personal style prompt you author.',
+    zhTagline: '由你亲手撰写的风格指引，塑造独一无二的表达姿态。',
+    accentHint: '#7a7a7a',
+    promptGuidance: '',
+  },
 };
 
 export function isCreativeLensId(value: unknown): value is CreativeLensId {
@@ -104,12 +114,22 @@ export function isCreativeLensId(value: unknown): value is CreativeLensId {
 /**
  * Format the active creative lens as a prompt block.
  * Returns an empty string for 'natural' or undefined so default prompts stay lean.
+ *
+ * The 'custom' lens carries no built-in guidance — callers pass the user-authored
+ * body (already sanitized for prompt injection) via `customGuidance`.
  */
-export function formatCreativeLensPrompt(lens?: CreativeLensId): string {
+export function formatCreativeLensPrompt(lens?: CreativeLensId, customGuidance?: string): string {
   if (!lens || lens === 'natural') return '';
   const def = CREATIVE_LENSES[lens];
-  if (!def || !def.promptGuidance) return '';
+  if (!def) return '';
 
+  if (lens === 'custom') {
+    const body = (customGuidance ?? '').trim();
+    if (!body) return '';
+    return `\n<creative_lens id="custom" name="Custom">\n${body}\n</creative_lens>\n`;
+  }
+
+  if (!def.promptGuidance) return '';
   return `\n<creative_lens id="${def.id}" name="${def.name}">\n${def.promptGuidance}\n</creative_lens>\n`;
 }
 

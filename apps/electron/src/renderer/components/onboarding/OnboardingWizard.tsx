@@ -7,7 +7,7 @@ import { LocalModelStep, type LocalModelSubmitData } from "./LocalModelStep"
 import { CompletionStep } from "./CompletionStep"
 import { GitBashWarning, type GitBashStatus } from "./GitBashWarning"
 import type { ApiKeySubmitData } from "../apisetup"
-import type { CustomEndpointApi } from '@config/llm-connections'
+import type { ClaudeModelMapping, CustomEndpointApi } from '@config/llm-connections'
 
 export type OnboardingStep =
   | 'welcome'
@@ -68,12 +68,16 @@ interface OnboardingWizardProps {
 
   // Edit mode (pre-fill existing connection values)
   editInitialValues?: {
+    connectionSlug?: string
     apiKey?: string
     baseUrl?: string
     connectionDefaultModel?: string
     activePreset?: string
     models?: string[]
     customApi?: CustomEndpointApi
+    claudeCodeKernel?: boolean
+    claudeAuthHeader?: 'api_key' | 'bearer_token'
+    claudeModelMapping?: ClaudeModelMapping
   }
 
   className?: string

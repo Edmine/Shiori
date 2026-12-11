@@ -262,6 +262,17 @@ describe('isFilePathTarget', () => {
     expect(isFilePathTarget('apps/electron/resources/docs/browser-tools.md')).toBe(true)
   })
 
+  it('accepts Windows drive paths with Chinese filenames and mixed slashes', () => {
+    expect(isFilePathTarget('D:\\ClaudeWork\\sessions\\261129-jade-moon\\上交电子档_程序与结果分析.docx')).toBe(true)
+    expect(isFilePathTarget('D:/ClaudeWork/sessions/261129-jade-moon\\上交电子档_程序与结果分析.docx')).toBe(true)
+    expect(isFilePathTarget('C:\\Users\\Tester\\My Folder\\报告 (最终版).pdf')).toBe(true)
+  })
+
+  it('accepts bare and relative Unicode file paths', () => {
+    expect(isFilePathTarget('上交电子档_程序与结果分析.docx')).toBe(true)
+    expect(isFilePathTarget('./输出/分析报告.xlsx')).toBe(true)
+  })
+
   it('rejects web URLs', () => {
     expect(isFilePathTarget('https://example.com/image.jpg')).toBe(false)
   })

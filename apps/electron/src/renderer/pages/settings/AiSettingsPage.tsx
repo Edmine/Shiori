@@ -63,7 +63,7 @@ import { MentionBadge } from '@/components/ui/mention-badge'
 import { findMentionMatches } from '@/lib/mentions'
 import type { LoadedSkill, LoadedSource } from '../../../shared/types'
 import { getModelShortName, type ModelDefinition } from '@config/models'
-import { getModelsForProviderType, resolveMidStreamBehavior, type CustomEndpointApi, type MidStreamBehavior } from '@config/llm-connections'
+import { getModelsForProviderType, resolveMidStreamBehavior, type ClaudeModelMapping, type CustomEndpointApi, type MidStreamBehavior } from '@config/llm-connections'
 import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { loadAiSettings } from './ai-settings-loader'
@@ -274,7 +274,13 @@ function ConnectionRow({ connection, isLastConnection, onRenameClick, onDelete, 
     const provider = connection.providerType || connection.type
     const isSubscription = connection.authType === 'oauth'
     switch (provider) {
-      case 'anthropic': parts.push(isSubscription ? 'Anthropic Subscription' : 'Anthropic API'); break
+      case 'anthropic':
+        parts.push(
+          isSubscription
+            ? 'Anthropic Subscription'
+            : (connection.baseUrl?.trim() ? 'Claude Code' : 'Anthropic API')
+        )
+        break
       case 'pi': {
         // Show upstream provider name for API key connections (e.g. "Google AI Studio")
         const piLabel = !isSubscription && connection.piAuthProvider
@@ -920,12 +926,16 @@ export default function AiSettingsPage() {
   const [editingConnectionSlug, setEditingConnectionSlug] = useState<string | null>(null)
   const [isDirectEdit, setIsDirectEdit] = useState(false)
   const [editInitialValues, setEditInitialValues] = useState<{
+    connectionSlug?: string
     apiKey?: string
     baseUrl?: string
     connectionDefaultModel?: string
     activePreset?: string
     models?: string[]
     customApi?: CustomEndpointApi
+    claudeCodeKernel?: boolean
+    claudeAuthHeader?: 'api_key' | 'bearer_token'
+    claudeModelMapping?: ClaudeModelMapping
   } | undefined>(undefined)
   const setFullscreenOverlayOpen = useSetAtom(fullscreenOverlayOpenAtom)
 
@@ -1146,14 +1156,28 @@ export default function AiSettingsPage() {
       .filter(Boolean)
 
     const isCustomEndpointConnection = !!connection.customEndpoint && !!connection.baseUrl?.trim()
+    const isClaudeCodeCustomConnection =
+      connection.providerType === 'anthropic' &&
+      connection.authType !== 'oauth' &&
+      !!connection.baseUrl?.trim()
 
     setEditInitialValues({
+      connectionSlug: connection.slug,
       apiKey,
       baseUrl: connection.baseUrl,
       connectionDefaultModel: modelStr,
-      activePreset: isCustomEndpointConnection ? 'custom' : (connection.piAuthProvider || undefined),
+      activePreset: (isCustomEndpointConnection || isClaudeCodeCustomConnection)
+        ? 'custom'
+        : (connection.piAuthProvider || undefined),
       models: modelIds,
       customApi: connection.customEndpoint?.api,
+      claudeCodeKernel: isClaudeCodeCustomConnection || undefined,
+      claudeAuthHeader: isClaudeCodeCustomConnection
+        ? (connection.authType === 'bearer_token' ? 'bearer_token' : 'api_key')
+        : undefined,
+      claudeModelMapping: isClaudeCodeCustomConnection
+        ? connection.claudeModelMapping
+        : undefined,
     })
 
     // Open overlay and jump directly to credentials step (no reset — jumpToCredentials sets state)
@@ -1643,7 +1667,8 @@ export default function AiSettingsPage() {
             options={llmConnections.map((conn) => ({
               value: conn.slug,
               label: conn.name,
-              description: conn.providerType === 'anthropic' ? 'Anthropic API' :
+              description: conn.providerType === 'anthropic'
+                           ? (conn.baseUrl?.trim() ? 'Claude Code' : 'Anthropic API') :
                            conn.providerType === 'pi' ? 'Shiori Backend' :
                            conn.providerType === 'pi_compat' ? (conn.baseUrl?.toLowerCase().includes('manifest.build') ? 'Manifest' : 'Shiori Backend Compatible') :
                            conn.providerType || 'Unknown',

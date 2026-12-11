@@ -29,6 +29,8 @@ type ApiToChannelMapKeys = Exclude<
   | 'setDefaultZoomLevel' // direct IPC to main process — saves and applies the default zoom
   | 'getCreativeLens' // direct IPC to main process — reads active creative lens
   | 'setCreativeLens' // direct IPC to main process — persists active creative lens
+  | 'getCustomCreativeLens' // direct IPC — reads user-authored custom lens
+  | 'setCustomCreativeLens' // direct IPC — persists user-authored custom lens
   | 'invokeOnServer' // direct IPC to main process — cross-server RPC
   | 'transferSessionToWorkspace' // direct IPC to main process — orchestrated remote transfer
   | 'onTransferProgress' // direct IPC listener — chunk upload progress

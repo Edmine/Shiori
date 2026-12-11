@@ -206,8 +206,12 @@ describe('isValidProviderAuthCombination', () => {
       expect(isValidProviderAuthCombination('anthropic', 'oauth')).toBe(true);
     });
 
-    it('should reject api_key_with_endpoint auth', () => {
-      expect(isValidProviderAuthCombination('anthropic', 'api_key_with_endpoint')).toBe(false);
+    it('should accept api_key_with_endpoint auth (Claude Code custom relay)', () => {
+      expect(isValidProviderAuthCombination('anthropic', 'api_key_with_endpoint')).toBe(true);
+    });
+
+    it('should accept bearer_token auth (Claude Code ANTHROPIC_AUTH_TOKEN relay)', () => {
+      expect(isValidProviderAuthCombination('anthropic', 'bearer_token')).toBe(true);
     });
 
     it('should reject none auth', () => {
@@ -267,6 +271,12 @@ describe('phase4 backend abstraction APIs', () => {
       provider: 'anthropic',
       baseUrl: 'https://api.example.com',
     })).toEqual({ providerType: 'pi_compat' });
+
+    expect(resolveSetupTestConnectionHint({
+      provider: 'anthropic',
+      baseUrl: 'https://relay.example.com',
+      claudeCodeKernel: true,
+    })).toEqual({ providerType: 'anthropic' });
 
     expect(resolveSetupTestConnectionHint({
       provider: 'anthropic',

@@ -104,10 +104,14 @@ export async function validateFilePath(
   ].filter(Boolean)
 
   // Check if the real path is within an allowed directory (cross-platform)
+  const isWin = process.platform === 'win32'
   const isAllowed = allowedDirs.some(dir => {
     const normalizedDir = normalize(dir)
     const normalizedReal = normalize(realFilePath)
-    return normalizedReal.startsWith(normalizedDir + sep) || normalizedReal === normalizedDir
+    const dirCmp = isWin ? normalizedDir.toLowerCase() : normalizedDir
+    const realCmp = isWin ? normalizedReal.toLowerCase() : normalizedReal
+    const dirPrefix = dirCmp.endsWith(sep) ? dirCmp : dirCmp + sep
+    return realCmp.startsWith(dirPrefix) || realCmp === dirCmp
   })
 
   if (!isAllowed) {

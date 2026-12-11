@@ -18,7 +18,7 @@ import type {
 import type { ProviderChoice } from '@/components/onboarding/ProviderSelectStep'
 import type { LocalModelSubmitData } from '@/components/onboarding/LocalModelStep'
 import type { ApiKeySubmitData } from '@/components/apisetup'
-import type { CustomEndpointConfig } from '@config/llm-connections'
+import type { ClaudeModelMapping, CustomEndpointConfig } from '@config/llm-connections'
 import type { SetupNeeds, LlmConnectionSetup, ClaudeOAuthIdentityDto } from '../../shared/types'
 
 interface UseOnboardingOptions {
@@ -142,8 +142,11 @@ export function apiSetupMethodToConnectionSetup(
     connectionDefaultModel?: string
     models?: string[]
     piAuthProvider?: string
-    modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier'
+    modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier' | 'custom'
     customEndpoint?: CustomEndpointConfig
+    claudeCodeKernel?: boolean
+    claudeAuthHeader?: 'api_key' | 'bearer_token'
+    claudeModelMapping?: ClaudeModelMapping
     iamCredentials?: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }
     awsRegion?: string
     bedrockAuthMethod?: 'iam_credentials' | 'environment'
@@ -162,7 +165,11 @@ export function apiSetupMethodToConnectionSetup(
         baseUrl: options.baseUrl,
         defaultModel: options.connectionDefaultModel,
         models: options.models,
+        modelSelectionMode: options.modelSelectionMode,
         customEndpoint: options.customEndpoint,
+        claudeCodeKernel: options.claudeCodeKernel,
+        claudeAuthHeader: options.claudeAuthHeader,
+        claudeModelMapping: options.claudeModelMapping,
       }
     case 'claude_oauth':
       return {
@@ -186,6 +193,9 @@ export function apiSetupMethodToConnectionSetup(
         piAuthProvider: options.piAuthProvider,
         modelSelectionMode: options.modelSelectionMode,
         customEndpoint: options.customEndpoint,
+        claudeCodeKernel: options.claudeCodeKernel,
+        claudeAuthHeader: options.claudeAuthHeader,
+        claudeModelMapping: options.claudeModelMapping,
         iamCredentials: options.iamCredentials,
         awsRegion: options.awsRegion,
         bedrockAuthMethod: options.bedrockAuthMethod,
@@ -249,8 +259,11 @@ export function useOnboarding({
       connectionDefaultModel?: string
       models?: string[]
       piAuthProvider?: string
-      modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier'
+      modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier' | 'custom'
       customEndpoint?: CustomEndpointConfig
+      claudeCodeKernel?: boolean
+      claudeAuthHeader?: 'api_key' | 'bearer_token'
+      claudeModelMapping?: ClaudeModelMapping
       iamCredentials?: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }
       awsRegion?: string
       bedrockAuthMethod?: 'iam_credentials' | 'environment'
@@ -277,6 +290,9 @@ export function useOnboarding({
         piAuthProvider: options?.piAuthProvider,
         modelSelectionMode: options?.modelSelectionMode,
         customEndpoint: options?.customEndpoint,
+        claudeCodeKernel: options?.claudeCodeKernel,
+        claudeAuthHeader: options?.claudeAuthHeader,
+        claudeModelMapping: options?.claudeModelMapping,
         iamCredentials: options?.iamCredentials,
         awsRegion: options?.awsRegion,
         bedrockAuthMethod: options?.bedrockAuthMethod,
@@ -416,6 +432,9 @@ export function useOnboarding({
           piAuthProvider: data.piAuthProvider,
           modelSelectionMode: data.modelSelectionMode,
           customEndpoint: data.customEndpoint,
+          claudeCodeKernel: data.claudeCodeKernel,
+          claudeAuthHeader: data.claudeAuthHeader,
+          claudeModelMapping: data.claudeModelMapping,
         })
         if (saved) {
           setState(s => ({ ...s, credentialStatus: 'success', step: 'complete' }))
@@ -449,28 +468,36 @@ export function useOnboarding({
         }
       }
 
-      // Validate connection by spawning a lightweight subprocess test.
-      // Custom endpoint protocol routes through PiAgent at runtime, so test with Pi too.
-      const setupTestProvider = data.customEndpoint ? 'pi' : (isPiApiKeyFlow ? 'pi' : 'anthropic')
-      const testResult = await window.electronAPI.testLlmConnectionSetup({
-        provider: setupTestProvider,
-        apiKey: data.apiKey,
-        baseUrl: data.baseUrl,
-        model: data.models?.[0],
-        piAuthProvider: data.piAuthProvider,
-        customEndpoint: data.customEndpoint,
-        // Editing: the key field may still hold the masked placeholder; the server
-        // resolves it to the stored credential by slug (OSS #1048).
-        connectionSlug: editingSlug ?? undefined,
-      })
+      if (!data.skipConnectionTest) {
+        // Validate connection by spawning a lightweight subprocess test.
+        // Claude Code kernel custom endpoints test via the bundled Claude Code subprocess ('anthropic');
+        // Pi custom endpoints route through PiAgent at runtime, so test with Pi.
+        const setupTestProvider = data.claudeCodeKernel
+          ? 'anthropic'
+          : (data.customEndpoint ? 'pi' : (isPiApiKeyFlow ? 'pi' : 'anthropic'))
+        const testResult = await window.electronAPI.testLlmConnectionSetup({
+          provider: setupTestProvider,
+          apiKey: data.apiKey,
+          baseUrl: data.baseUrl,
+          model: data.models?.[0],
+          piAuthProvider: data.piAuthProvider,
+          customEndpoint: data.customEndpoint,
+          claudeCodeKernel: data.claudeCodeKernel,
+          claudeAuthHeader: data.claudeAuthHeader,
+          claudeModelMapping: data.claudeModelMapping,
+          // Editing: the key field may still hold the masked placeholder; the server
+          // resolves it to the stored credential by slug (OSS #1048).
+          connectionSlug: editingSlug ?? undefined,
+        })
 
-      if (!testResult.success) {
-        setState(s => ({
-          ...s,
-          credentialStatus: 'error',
-          errorMessage: testResult.error || 'Connection test failed',
-        }))
-        return
+        if (!testResult.success) {
+          setState(s => ({
+            ...s,
+            credentialStatus: 'error',
+            errorMessage: testResult.error || 'Connection test failed',
+          }))
+          return
+        }
       }
 
       const saved = await handleSaveConfig(data.apiKey, {
@@ -480,6 +507,9 @@ export function useOnboarding({
         piAuthProvider: data.piAuthProvider,
         modelSelectionMode: data.modelSelectionMode,
         customEndpoint: data.customEndpoint,
+        claudeCodeKernel: data.claudeCodeKernel,
+        claudeAuthHeader: data.claudeAuthHeader,
+        claudeModelMapping: data.claudeModelMapping,
       })
 
       if (saved) {

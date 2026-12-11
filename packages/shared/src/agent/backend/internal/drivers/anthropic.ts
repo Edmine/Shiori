@@ -29,7 +29,9 @@ export const anthropicDriver: ProviderDriver = {
     const headers: Record<string, string> = {
       'anthropic-version': '2023-06-01',
     };
-    if (apiKey) {
+    if (apiKey && connection.authType === 'bearer_token') {
+      headers.authorization = `Bearer ${apiKey}`;
+    } else if (apiKey) {
       headers['x-api-key'] = apiKey;
     } else {
       headers.authorization = `Bearer ${oauthAccessToken}`;
@@ -127,12 +129,13 @@ export const anthropicDriver: ProviderDriver = {
     }
 
     let apiKey: string | null = null;
+    let bearerToken: string | null = null;
     let oauthToken: string | null = null;
 
     if (connection.authType === 'api_key' || connection.authType === 'api_key_with_endpoint') {
       apiKey = await credentialManager.getLlmApiKey(slug);
     } else if (connection.authType === 'bearer_token') {
-      oauthToken = await credentialManager.getLlmApiKey(slug);
+      bearerToken = await credentialManager.getLlmApiKey(slug);
     } else if (connection.authType === 'environment') {
       apiKey = process.env.ANTHROPIC_API_KEY || null;
       if (!apiKey) {
@@ -142,16 +145,18 @@ export const anthropicDriver: ProviderDriver = {
       apiKey = 'ollama';
     }
 
-    if (!apiKey && !oauthToken && connection.authType !== 'none') {
+    if (!apiKey && !bearerToken && !oauthToken && connection.authType !== 'none') {
       return { success: false, error: 'Could not retrieve credentials' };
     }
 
-    const testModel = connection.defaultModel!;
+    const testModel = connection.claudeModelMapping?.main?.trim() || connection.defaultModel!;
     const validationResult = await validateAnthropicConnection({
       model: testModel,
       apiKey: apiKey || undefined,
+      bearerToken: bearerToken || undefined,
       oauthToken: oauthToken || undefined,
       baseUrl: connection.baseUrl || undefined,
+      claudeModelMapping: connection.claudeModelMapping,
     });
 
     if (!validationResult.success) {

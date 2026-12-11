@@ -342,8 +342,8 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
         const baseDir = workingDirectory || activeWorkspace?.rootPath
         if (!baseDir) return path
 
-        const cleanedBase = baseDir.replace(/\/+$/, '')
-        const cleanedPath = path.replace(/^\.\//, '')
+        const cleanedBase = baseDir.replace(/[\\/]+$/, '')
+        const cleanedPath = path.replace(/^\.[\\/]/, '')
         return `${cleanedBase}/${cleanedPath}`
       })()
 
@@ -359,7 +359,8 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
           try {
             const matches = await window.electronAPI.searchFiles(parentDir, fileName)
             const files = matches.filter((m) => m.type === 'file' && m.name === fileName)
-            const exact = files.find((m) => m.path === resolved)
+            const normalizedResolved = resolved.replace(/\\/g, '/').toLowerCase()
+            const exact = files.find((m) => m.path.replace(/\\/g, '/').toLowerCase() === normalizedResolved)
             if (exact) {
               onOpenFile(exact.path, click)
               return

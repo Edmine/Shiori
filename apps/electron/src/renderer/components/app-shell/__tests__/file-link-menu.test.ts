@@ -22,6 +22,12 @@ describe('routeFileOpen', () => {
     expect(routeFileOpen(click(), false)).toEqual({ kind: 'direct' })
     expect(routeFileOpen(click(true), false)).toEqual({ kind: 'direct' })
   })
+
+  it('opens the menu on right-click when enabled, and ignores right-click when menu is off', () => {
+    const rightClick: FileLinkClick = { anchor: { x: 100, y: 200, width: 0, height: 0 }, altKey: false, contextMenu: true }
+    expect(routeFileOpen(rightClick, true)).toEqual({ kind: 'menu', anchor: rightClick.anchor })
+    expect(routeFileOpen(rightClick, false)).toEqual({ kind: 'ignore' })
+  })
 })
 
 describe('opensInBrowser', () => {

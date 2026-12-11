@@ -39,6 +39,15 @@ if (existsSync(piServerSrc)) {
   mkdirSync(piServerDestDir, { recursive: true });
   copyFileSync(piServerSrc, join(piServerDestDir, 'index.js'));
   console.log('✓ Copied pi-agent-server/dist/index.js → dist/resources/pi-agent-server/index.js');
+  const photonWasmCandidates = [
+    join('..', '..', 'packages', 'pi-agent-server', 'dist', 'photon_rs_bg.wasm'),
+    join('..', '..', 'node_modules', '@silvia-odwyer', 'photon-node', 'photon_rs_bg.wasm'),
+  ];
+  const photonWasmSrc = photonWasmCandidates.find(candidate => existsSync(candidate));
+  if (photonWasmSrc) {
+    copyFileSync(photonWasmSrc, join(piServerDestDir, 'photon_rs_bg.wasm'));
+    console.log('✓ Copied photon_rs_bg.wasm → dist/resources/pi-agent-server/photon_rs_bg.wasm');
+  }
 } else {
   console.log('⚠ pi-agent-server/dist/index.js not found — run electron:build:main first');
 }

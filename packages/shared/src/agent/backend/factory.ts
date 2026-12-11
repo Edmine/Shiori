@@ -31,11 +31,14 @@ import {
   type LlmConnection,
 } from '../../config/storage.ts';
 // Import deprecated type for legacy migration function only
-import type { LlmConnectionType, CustomEndpointConfig } from '../../config/llm-connections.ts';
+import type { LlmConnectionType, CustomEndpointConfig, ClaudeModelMapping } from '../../config/llm-connections.ts';
 // Import validation helpers for provider-auth combinations
 import {
   isValidProviderAuthCombination,
+  normalizeClaudeModelMapping,
+  resolveClaudeModelMappingEnvVars,
 } from '../../config/llm-connections.ts';
+import { isThirdPartyBaseUrl } from '../options.ts';
 import { parseValidationError, type LlmValidationResult } from '../../config/llm-validation.ts';
 import type { ModelFetchResult } from '../../config/model-fetcher.ts';
 // Model resolution utilities
@@ -388,6 +391,7 @@ export function resolveSetupTestConnectionHint(args: {
   baseUrl?: string;
   piAuthProvider?: string;
   customEndpoint?: CustomEndpointConfig;
+  claudeCodeKernel?: boolean;
 }): Pick<LlmConnection, 'providerType' | 'piAuthProvider' | 'customEndpoint'> {
   if (args.provider === 'pi') {
     if (args.customEndpoint && args.baseUrl?.trim()) {
@@ -401,6 +405,12 @@ export function resolveSetupTestConnectionHint(args: {
     return {
       providerType: 'pi',
       piAuthProvider: args.piAuthProvider,
+    };
+  }
+
+  if (args.claudeCodeKernel) {
+    return {
+      providerType: 'anthropic',
     };
   }
 
@@ -629,10 +639,16 @@ export function resolveModelForProvider(
   managedModel: string | undefined,
   connection: LlmConnection | null
 ): string {
+  const preserveCustomIds =
+    connection?.modelSelectionMode === 'custom' ||
+    isThirdPartyBaseUrl(connection?.baseUrl);
+
   // Cross-provider guard: if the model belongs to a different provider, fall back
   // to the connection's default. This prevents e.g. sending a Claude model to Pi.
   if (managedModel) {
-    managedModel = normalizeDeprecatedModelId(managedModel);
+    if (!preserveCustomIds) {
+      managedModel = normalizeDeprecatedModelId(managedModel);
+    }
     const modelProvider = getModelProvider(managedModel);
     if (modelProvider && modelProvider !== provider) {
       managedModel = undefined; // Clear — will fall through to connection default
@@ -640,7 +656,7 @@ export function resolveModelForProvider(
   }
 
   let connectionDefault = connection?.defaultModel
-    ? normalizeDeprecatedModelId(connection.defaultModel)
+    ? (preserveCustomIds ? connection.defaultModel : normalizeDeprecatedModelId(connection.defaultModel))
     : undefined;
 
   if (provider === 'pi' && connection?.models?.length) {
@@ -691,6 +707,8 @@ export async function testBackendConnection(args: {
   hostRuntime: BackendHostRuntimeContext;
   timeoutMs?: number;
   allowEmptyApiKey?: boolean;
+  authType?: LlmAuthType;
+  claudeModelMapping?: ClaudeModelMapping;
   connection?: Pick<LlmConnection, 'providerType' | 'piAuthProvider' | 'customEndpoint'>;
 }): Promise<{ success: boolean; error?: string }> {
   const trimmedKey = args.apiKey.trim();
@@ -708,11 +726,11 @@ export async function testBackendConnection(args: {
     const testModel = args.model;
     const providerType = args.connection?.providerType ?? getDefaultProviderType(args.provider);
     const now = Date.now();
-    const authType: LlmAuthType = (
+    const authType: LlmAuthType = args.authType ?? (
       providerType === 'pi_compat'
-    )
-      ? 'api_key_with_endpoint'
-      : 'api_key';
+        ? 'api_key_with_endpoint'
+        : 'api_key'
+    );
 
     const syntheticConnection = {
       slug: tempSlug,
@@ -723,6 +741,7 @@ export async function testBackendConnection(args: {
       createdAt: now,
       piAuthProvider: args.connection?.piAuthProvider,
       customEndpoint: args.connection?.customEndpoint,
+      claudeModelMapping: normalizeClaudeModelMapping(args.claudeModelMapping),
       ...(args.baseUrl?.trim() ? { baseUrl: args.baseUrl.trim() } : {}),
     } as LlmConnection;
 
@@ -751,6 +770,10 @@ export async function testBackendConnection(args: {
     }
 
     const cwd = homedir();
+    const normalizedMapping = normalizeClaudeModelMapping(args.claudeModelMapping);
+    const mappingEnvVars = (normalizedMapping || isThirdPartyBaseUrl(args.baseUrl))
+      ? resolveClaudeModelMappingEnvVars(normalizedMapping, testModel)
+      : {};
     const agent = createBackendFromResolvedContext({
       context,
       coreConfig: {
@@ -762,8 +785,11 @@ export async function testBackendConnection(args: {
         // would decide the result otherwise.
         connectionEnv: args.provider === 'anthropic'
           ? {
-            ANTHROPIC_API_KEY: trimmedKey,
+            ...(authType === 'bearer_token'
+              ? { ANTHROPIC_AUTH_TOKEN: trimmedKey }
+              : { ANTHROPIC_API_KEY: trimmedKey }),
             ...(args.baseUrl?.trim() ? { ANTHROPIC_BASE_URL: args.baseUrl.trim() } : {}),
+            ...mappingEnvVars,
           }
           : undefined,
       },

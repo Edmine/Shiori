@@ -22,7 +22,7 @@ import {
   StyledDropdownMenuItem,
 } from "@/components/ui/styled-dropdown"
 import { cn } from "@/lib/utils"
-import { Check, ChevronDown, Eye, EyeOff, Loader2 } from "lucide-react"
+import { Check, ChevronDown, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react"
 import { pickTierDefaults, resolveTierModels, type PiModelInfo } from "./tier-models"
 import {
   resolveCustomEndpointPayload,
@@ -31,12 +31,14 @@ import {
   type PresetKey,
 } from "./submit-helpers"
 
-import type { CustomEndpointApi, CustomEndpointConfig } from '@config/llm-connections'
+import type { ClaudeModelMapping, CustomEndpointApi, CustomEndpointConfig } from '@config/llm-connections'
 import { CLOUDFLARE_AI_GATEWAY_PROVIDER, CLOUDFLARE_AI_GATEWAY_URL_EXAMPLE, parseCloudflareGatewayUrl } from '@config/cloudflare-gateway'
 
 export type ApiKeyStatus = 'idle' | 'validating' | 'success' | 'error'
 
 export type { CustomEndpointApi }
+export type CustomProtocolMode = CustomEndpointApi | 'claude-code'
+export type ClaudeAuthHeader = 'api_key' | 'bearer_token'
 
 export interface ApiKeySubmitData {
   apiKey: string
@@ -44,9 +46,17 @@ export interface ApiKeySubmitData {
   connectionDefaultModel?: string
   models?: string[]
   piAuthProvider?: string
-  modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier'
+  modelSelectionMode?: 'automaticallySyncedFromProvider' | 'userDefined3Tier' | 'custom'
   /** Custom endpoint protocol — set when user configures an arbitrary API endpoint */
   customEndpoint?: CustomEndpointConfig
+  /** Run custom baseUrl through the bundled Claude Code CLI kernel (supports CC-locked relays) */
+  claudeCodeKernel?: boolean
+  /** Auth header style for Claude Code custom endpoints */
+  claudeAuthHeader?: ClaudeAuthHeader
+  /** CC-Switch style model tier mapping for Claude Code custom endpoints */
+  claudeModelMapping?: ClaudeModelMapping
+  /** Skip connection test probe and save immediately */
+  skipConnectionTest?: boolean
   /** IAM credentials for Pi+Bedrock (piAuthProvider='amazon-bedrock') setup */
   iamCredentials?: {
     accessKeyId: string
@@ -74,6 +84,7 @@ export interface ApiKeyInputProps {
   providerType?: 'anthropic' | 'openai' | 'pi' | 'google' | 'pi_api_key'
   /** Pre-fill values when editing an existing connection */
   initialValues?: {
+    connectionSlug?: string
     apiKey?: string
     baseUrl?: string
     connectionDefaultModel?: string
@@ -81,6 +92,12 @@ export interface ApiKeyInputProps {
     models?: string[]
     /** Pre-fill the protocol toggle for custom endpoints */
     customApi?: CustomEndpointApi
+    /** Pre-fill Claude Code kernel mode for custom Anthropic endpoints */
+    claudeCodeKernel?: boolean
+    /** Pre-fill auth header mode for Claude Code custom endpoints */
+    claudeAuthHeader?: ClaudeAuthHeader
+    /** Pre-fill model tier mapping for Claude Code custom endpoints */
+    claudeModelMapping?: ClaudeModelMapping
   }
 }
 
@@ -152,7 +169,8 @@ const GOOGLE_PRESETS: Preset[] = [
   { key: 'google', label: 'Google AI Studio', url: '' },
 ]
 
-const COMPAT_ANTHROPIC_DEFAULTS = 'claude-opus-5-5, claude-opus-4-8, claude-sonnet-5, claude-haiku-4-5'
+const COMPAT_ANTHROPIC_DEFAULTS = 'claude-sonnet-4-6, claude-opus-4-6, claude-haiku-4-5-20251001'
+const CLAUDE_CODE_DEFAULT_MAIN_MODEL = 'claude-sonnet-4-6'
 const COMPAT_OPENAI_DEFAULTS = 'openai/gpt-5.2-codex, openai/gpt-5.1-codex-mini'
 const COMPAT_MINIMAX_DEFAULTS = 'MiniMax-M2.5, MiniMax-M2.5-highspeed'
 const COMPAT_KIMI_DEFAULTS = 'k3, kimi-for-coding, kimi-for-coding-highspeed'
@@ -208,8 +226,49 @@ export function ApiKeyInput({
     initialPreset !== 'custom' ? initialPreset : defaultPreset.key
   )
   const [connectionDefaultModel, setConnectionDefaultModel] = useState(initialValues?.connectionDefaultModel ?? '')
-  const [customApi, setCustomApi] = useState<CustomEndpointApi>(initialValues?.customApi ?? 'openai-completions')
+  const [protocolMode, setProtocolMode] = useState<CustomProtocolMode>(
+    initialValues?.claudeCodeKernel
+      ? 'claude-code'
+      : (initialValues?.customApi ?? 'openai-completions')
+  )
+  const [claudeAuthHeader, setClaudeAuthHeader] = useState<ClaudeAuthHeader>(
+    initialValues?.claudeAuthHeader ?? 'bearer_token'
+  )
+  const initialClaudeMain =
+    initialValues?.claudeModelMapping?.main ||
+    (initialValues?.claudeCodeKernel
+      ? (initialValues.connectionDefaultModel || initialValues.models?.[0] || '')
+      : CLAUDE_CODE_DEFAULT_MAIN_MODEL)
+  const initialClaudeOpus = initialValues?.claudeModelMapping?.opus ?? ''
+  const initialClaudeSonnet = initialValues?.claudeModelMapping?.sonnet ?? ''
+  const initialClaudeHaiku = initialValues?.claudeModelMapping?.haiku ?? ''
+  const initialMappedSet = new Set(
+    [initialClaudeMain, initialClaudeOpus, initialClaudeSonnet, initialClaudeHaiku]
+      .map(s => s.trim())
+      .filter(Boolean),
+  )
+  const initialClaudeExtra = initialValues?.claudeCodeKernel
+    ? (initialValues.models ?? [])
+        .map(s => s.trim())
+        .filter(id => id && !initialMappedSet.has(id))
+        .join(', ')
+    : ''
+  const [claudeMainModel, setClaudeMainModel] = useState(initialClaudeMain)
+  const [claudeOpusModel, setClaudeOpusModel] = useState(initialClaudeOpus)
+  const [claudeSonnetModel, setClaudeSonnetModel] = useState(initialClaudeSonnet)
+  const [claudeHaikuModel, setClaudeHaikuModel] = useState(initialClaudeHaiku)
+  const [claudeExtraModels, setClaudeExtraModels] = useState(initialClaudeExtra)
+  const [skipConnectionTest, setSkipConnectionTest] = useState(false)
   const [modelError, setModelError] = useState<string | null>(null)
+
+  // Live custom/relay endpoint model discovery (/v1/models)
+  const [fetchedModels, setFetchedModels] = useState<Array<{ id: string; displayName?: string }>>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [fetchModelsError, setFetchModelsError] = useState<string | null>(null)
+  const [openCustomPicker, setOpenCustomPicker] = useState<'main' | 'opus' | 'sonnet' | 'haiku' | 'extra' | 'default' | null>(null)
+  const [customPickerFilter, setCustomPickerFilter] = useState('')
+  const [customPickerPosition, setCustomPickerPosition] = useState<{ top: number; left: number; width: number } | null>(null)
+  const customPickerFilterRef = useRef<HTMLInputElement>(null)
 
   // Bedrock auth state
   const [bedrockAuthMethod, setBedrockAuthMethod] = useState<'iam_credentials' | 'environment'>('iam_credentials')
@@ -232,6 +291,127 @@ export function ApiKeyInput({
   const hydratedTierProviderRef = useRef<string | null>(null)
 
   const isDisabled = disabled || status === 'validating'
+
+  const handleFetchCustomModels = useCallback(async () => {
+    const trimmedUrl = baseUrl.trim()
+    if (!trimmedUrl) {
+      setFetchModelsError(t("apiSetup.baseUrlRequiredForFetch", "请先填写接口地址 (Base URL)"))
+      return
+    }
+    if (!window.electronAPI?.fetchCustomEndpointModels) return
+
+    setFetchingModels(true)
+    setFetchModelsError(null)
+    try {
+      const result = await window.electronAPI.fetchCustomEndpointModels({
+        baseUrl: trimmedUrl,
+        apiKey: apiKey.trim(),
+        connectionSlug: initialValues?.connectionSlug,
+        protocol: activePreset === 'custom' ? protocolMode : 'openai-completions',
+        claudeAuthHeader,
+      })
+      if (!result.success || result.models.length === 0) {
+        setFetchedModels([])
+        setFetchModelsError(result.error || t("apiSetup.fetchModelsFailed", "未能拉取到模型列表，请手动输入"))
+        return
+      }
+
+      setFetchedModels(result.models)
+      const ids = result.models.map(m => m.id)
+      const idSet = new Set(ids)
+
+      if (activePreset === 'custom' && protocolMode === 'claude-code') {
+        if (!claudeMainModel.trim() || (claudeMainModel === CLAUDE_CODE_DEFAULT_MAIN_MODEL && !idSet.has(claudeMainModel))) {
+          const preferred =
+            ids.find(id => /sonnet/i.test(id)) ??
+            ids.find(id => /claude/i.test(id)) ??
+            ids[0]!
+          setClaudeMainModel(preferred)
+          setModelError(null)
+        }
+      } else if (
+        !connectionDefaultModel.trim() ||
+        connectionDefaultModel === COMPAT_ANTHROPIC_DEFAULTS ||
+        connectionDefaultModel === COMPAT_OPENAI_DEFAULTS
+      ) {
+        const currentIds = parseModelList(connectionDefaultModel)
+        if (!currentIds.some(id => idSet.has(id))) {
+          setConnectionDefaultModel(ids[0]!)
+          setModelError(null)
+        }
+      }
+    } catch (err) {
+      setFetchedModels([])
+      setFetchModelsError(err instanceof Error ? err.message : t("apiSetup.fetchModelsFailed", "未能拉取到模型列表，请手动输入"))
+    } finally {
+      setFetchingModels(false)
+    }
+  }, [activePreset, apiKey, baseUrl, claudeAuthHeader, claudeMainModel, connectionDefaultModel, initialValues?.connectionSlug, protocolMode, t])
+
+  const openCustomModelPicker = (
+    slot: 'main' | 'opus' | 'sonnet' | 'haiku' | 'extra' | 'default',
+    anchorEl: HTMLElement,
+  ) => {
+    if (openCustomPicker === slot) {
+      setOpenCustomPicker(null)
+      setCustomPickerFilter('')
+      return
+    }
+    const rect = anchorEl.getBoundingClientRect()
+    const width = Math.max(rect.width, 260)
+    const left = Math.min(rect.left, Math.max(12, window.innerWidth - width - 12))
+    const spaceBelow = window.innerHeight - rect.bottom
+    const top = spaceBelow < 260 ? Math.max(12, rect.top - 260) : rect.bottom + 4
+    setCustomPickerPosition({ top, left, width })
+    setOpenCustomPicker(slot)
+    setCustomPickerFilter('')
+    setTimeout(() => customPickerFilterRef.current?.focus(), 0)
+  }
+
+  const toggleCommaSeparatedModel = (currentValue: string, modelId: string): string => {
+    const existing = parseModelList(currentValue)
+    const next = existing.includes(modelId)
+      ? existing.filter(id => id !== modelId)
+      : [...existing, modelId]
+    return next.join(', ')
+  }
+
+  const handleSelectCustomFetchedModel = (modelId: string) => {
+    if (!openCustomPicker) return
+    if (openCustomPicker === 'main') {
+      setClaudeMainModel(modelId)
+      setModelError(null)
+      setOpenCustomPicker(null)
+      setCustomPickerFilter('')
+    } else if (openCustomPicker === 'opus') {
+      setClaudeOpusModel(modelId)
+      setOpenCustomPicker(null)
+      setCustomPickerFilter('')
+    } else if (openCustomPicker === 'sonnet') {
+      setClaudeSonnetModel(modelId)
+      setOpenCustomPicker(null)
+      setCustomPickerFilter('')
+    } else if (openCustomPicker === 'haiku') {
+      setClaudeHaikuModel(modelId)
+      setOpenCustomPicker(null)
+      setCustomPickerFilter('')
+    } else if (openCustomPicker === 'extra') {
+      setClaudeExtraModels(prev => toggleCommaSeparatedModel(prev, modelId))
+    } else if (openCustomPicker === 'default') {
+      setConnectionDefaultModel(prev => toggleCommaSeparatedModel(prev, modelId))
+      setModelError(null)
+    }
+  }
+
+  const isCustomModelSelected = (modelId: string): boolean => {
+    if (openCustomPicker === 'main') return claudeMainModel.trim() === modelId
+    if (openCustomPicker === 'opus') return claudeOpusModel.trim() === modelId
+    if (openCustomPicker === 'sonnet') return claudeSonnetModel.trim() === modelId
+    if (openCustomPicker === 'haiku') return claudeHaikuModel.trim() === modelId
+    if (openCustomPicker === 'extra') return parseModelList(claudeExtraModels).includes(modelId)
+    if (openCustomPicker === 'default') return parseModelList(connectionDefaultModel).includes(modelId)
+    return false
+  }
 
   const isPiApiKeyFlow = providerType === 'pi_api_key'
   const isBedrock = activePreset === 'amazon-bedrock'
@@ -313,6 +493,8 @@ export function ApiKeyInput({
 
   const handleBaseUrlChange = (value: string) => {
     setBaseUrl(value)
+    setFetchedModels([])
+    setFetchModelsError(null)
     const presetKey = getPresetForUrl(value, presets)
     const currentPresetObj = presets.find(p => p.key === activePreset)
     const nextPresetState = resolvePresetStateForBaseUrlChange({
@@ -401,9 +583,45 @@ export function ApiKeyInput({
 
     const effectiveBaseUrl = baseUrl.trim()
 
-    const parsedModels = parseModelList(connectionDefaultModel)
-
     const isUsingDefaultEndpoint = isDefaultProviderPreset || !effectiveBaseUrl
+
+    if (activePreset === 'custom' && !isUsingDefaultEndpoint && protocolMode === 'claude-code') {
+      const main = claudeMainModel.trim()
+      const opus = claudeOpusModel.trim()
+      const sonnet = claudeSonnetModel.trim()
+      const haiku = claudeHaikuModel.trim()
+      const extra = parseModelList(claudeExtraModels)
+
+      if (!main) {
+        setModelError(t("apiSetup.claudeMainModelRequired", "请填写主模型 (ANTHROPIC_MODEL)。"))
+        return
+      }
+
+      const claudeModelMapping: ClaudeModelMapping = {
+        main,
+        ...(opus ? { opus } : {}),
+        ...(sonnet ? { sonnet } : {}),
+        ...(haiku ? { haiku } : {}),
+      }
+      const dedupedModels = Array.from(
+        new Set([main, opus, sonnet, haiku, ...extra].filter(Boolean)),
+      )
+
+      onSubmit({
+        apiKey: apiKey.trim(),
+        baseUrl: effectiveBaseUrl,
+        connectionDefaultModel: main,
+        models: dedupedModels,
+        modelSelectionMode: 'custom',
+        claudeCodeKernel: true,
+        claudeAuthHeader,
+        claudeModelMapping,
+        skipConnectionTest,
+      })
+      return
+    }
+
+    const parsedModels = parseModelList(connectionDefaultModel)
     const requiresModel = !isDefaultProviderPreset && !!effectiveBaseUrl
     if (requiresModel && parsedModels.length === 0) {
       setModelError('Default model is required for custom endpoints.')
@@ -413,6 +631,9 @@ export function ApiKeyInput({
     // Include custom endpoint protocol when user configured a custom base URL.
     // Branded openai-compat presets (e.g. Manifest) are pinned to openai-completions
     // and routed via the Pi SDK's openai adapter.
+    const customApi: CustomEndpointApi = protocolMode === 'anthropic-messages'
+      ? 'anthropic-messages'
+      : 'openai-completions'
     const { customEndpoint, piAuthProvider: resolvedPiAuthProvider } = resolveCustomEndpointPayload({
       activePreset,
       baseUrl: effectiveBaseUrl,
@@ -581,15 +802,22 @@ export function ApiKeyInput({
             {([
               { value: 'openai-completions' as const, label: t("apiSetup.openaiCompat", "OpenAI 兼容") },
               { value: 'anthropic-messages' as const, label: t("apiSetup.anthropicCompat", "Anthropic 兼容") },
+              { value: 'claude-code' as const, label: t("apiSetup.claudeCodeKernel", "Claude Code 内核") },
             ]).map(({ value, label }) => (
               <button
                 key={value}
                 type="button"
                 disabled={isDisabled}
-                onClick={() => setCustomApi(value)}
+                onClick={() => {
+                  setProtocolMode(value)
+                  setModelError(null)
+                  if (value === 'claude-code' && !claudeMainModel.trim()) {
+                    setClaudeMainModel(CLAUDE_CODE_DEFAULT_MAIN_MODEL)
+                  }
+                }}
                 className={cn(
-                  "flex-1 rounded-sm py-1 text-label-sm font-medium transition-colors duration-micro ease-out-subtle hover:duration-instant",
-                  customApi === value
+                  "flex-1 rounded-sm px-1.5 py-1 text-label-sm font-medium transition-colors duration-micro ease-out-subtle hover:duration-instant",
+                  protocolMode === value
                     ? "bg-raised text-foreground shadow-elev-1"
                     : "text-secondary hover:text-foreground"
                 )}
@@ -599,8 +827,252 @@ export function ApiKeyInput({
             ))}
           </div>
           <p className="text-label-sm text-tertiary">
-            {t("apiSetup.protocolHint", "大多数第三方中转与兼容服务（One-API、New-API、DashScope、vLLM 等）均使用 OpenAI 兼容协议。")}
+            {protocolMode === 'claude-code'
+              ? t("apiSetup.claudeCodeKernelHint", "使用内置 Claude Code 官方内核发起请求，支持仅限 Claude Code 客户端的中转站。")
+              : t("apiSetup.protocolHint", "大多数第三方中转与兼容服务（One-API、New-API、DashScope、vLLM 等）均使用 OpenAI 兼容协议。")}
           </p>
+
+          {protocolMode === 'claude-code' && (
+            <div className="space-y-3 pt-1">
+              <div className="space-y-1.5">
+                <Label className="text-label-sm font-normal text-secondary">
+                  {t("apiSetup.claudeAuthHeader", "认证方式 (Auth Header)")}
+                </Label>
+                <div className={cn(
+                  "flex gap-0.5 rounded-md bg-fill-hover p-0.5",
+                  "bg-foreground-2",
+                  isDisabled && "opacity-50 pointer-events-none"
+                )}>
+                  {([
+                    { value: 'bearer_token' as const, label: 'Bearer (ANTHROPIC_AUTH_TOKEN)' },
+                    { value: 'api_key' as const, label: 'x-api-key (ANTHROPIC_API_KEY)' },
+                  ]).map(({ value, label }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => setClaudeAuthHeader(value)}
+                      className={cn(
+                        "flex-1 rounded-sm px-1.5 py-1 text-caption font-medium transition-colors duration-micro ease-out-subtle hover:duration-instant",
+                        claudeAuthHeader === value
+                          ? "bg-raised text-foreground shadow-elev-1"
+                          : "text-secondary hover:text-foreground"
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Model mapping */}
+              <div className="space-y-2.5 rounded-lg border border-border/70 bg-foreground-2/40 p-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-label-sm font-medium text-foreground">
+                      {t("apiSetup.claudeModelMapping", "模型映射")}
+                    </Label>
+                    <div className="flex items-center gap-2">
+                      {fetchedModels.length > 0 && (
+                        <span className="text-caption text-tertiary">
+                          {t("apiSetup.fetchedModelsCount", { count: fetchedModels.length, defaultValue: `已获取 ${fetchedModels.length} 个模型` })}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isDisabled || fetchingModels || !baseUrl.trim()}
+                        onClick={handleFetchCustomModels}
+                        className={cn(
+                          "motion-press inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-inset transition-colors",
+                          "bg-raised text-secondary ring-border hover:bg-fill-hover hover:text-foreground",
+                          (isDisabled || fetchingModels || !baseUrl.trim()) && "opacity-50 pointer-events-none"
+                        )}
+                      >
+                        {fetchingModels ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <RefreshCw className="size-3" />
+                        )}
+                        <span>{fetchingModels ? t("apiSetup.fetchingModels", "拉取中...") : t("apiSetup.fetchModels", "拉取模型")}</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-caption text-tertiary">
+                    {t(
+                      "apiSetup.claudeModelMappingHint",
+                      "自动注入 ANTHROPIC_MODEL 与 ANTHROPIC_DEFAULT_*_MODEL；留空的档位默认跟随主模型，避免中转站因未映射官方模型名返回 403/404。"
+                    )}
+                  </p>
+                  {fetchModelsError && (
+                    <p className="text-caption text-destructive">{fetchModelsError}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="claude-main-model" className="text-caption font-normal text-secondary">
+                    {t("apiSetup.claudeMainModel", "主模型")} <code className="text-[11px] text-tertiary">ANTHROPIC_MODEL</code>{' '}
+                    <span className="text-tertiary">· {t("common.required", "必填")}</span>
+                  </Label>
+                  <div className={cn(
+                    "field-surface relative flex items-center rounded-md",
+                    modelError && "ring-1 ring-destructive/40"
+                  )}>
+                    <Input
+                      id="claude-main-model"
+                      type="text"
+                      value={claudeMainModel}
+                      onChange={(e) => {
+                        setClaudeMainModel(e.target.value)
+                        setModelError(null)
+                      }}
+                      placeholder={t("apiSetup.claudeMainModelPlaceholder", "例如 claude-sonnet-4-6、glm-4.7、deepseek-chat")}
+                      className={cn("h-8 border-0 bg-transparent text-label-sm shadow-none", fetchedModels.length > 0 && "pr-8")}
+                      disabled={isDisabled}
+                    />
+                    {fetchedModels.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={(e) => openCustomModelPicker('main', e.currentTarget.parentElement!)}
+                        className="absolute right-1.5 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                        aria-label={t("apiSetup.selectModel", "选择模型...")}
+                      >
+                        <ChevronDown className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="claude-opus-model" className="text-caption font-normal text-secondary">
+                      {t("apiSetup.claudeOpusModel", "Opus 映射")}
+                    </Label>
+                    <div className="field-surface relative flex items-center rounded-md">
+                      <Input
+                        id="claude-opus-model"
+                        type="text"
+                        value={claudeOpusModel}
+                        onChange={(e) => setClaudeOpusModel(e.target.value)}
+                        placeholder={t("apiSetup.claudeMappingFollowMain", "留空跟随主模型")}
+                        className={cn("h-8 border-0 bg-transparent text-caption shadow-none", fetchedModels.length > 0 && "pr-7")}
+                        disabled={isDisabled}
+                      />
+                      {fetchedModels.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={(e) => openCustomModelPicker('opus', e.currentTarget.parentElement!)}
+                          className="absolute right-1 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                          aria-label={t("apiSetup.selectModel", "选择模型...")}
+                        >
+                          <ChevronDown className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="claude-sonnet-model" className="text-caption font-normal text-secondary">
+                      {t("apiSetup.claudeSonnetModel", "Sonnet 映射")}
+                    </Label>
+                    <div className="field-surface relative flex items-center rounded-md">
+                      <Input
+                        id="claude-sonnet-model"
+                        type="text"
+                        value={claudeSonnetModel}
+                        onChange={(e) => setClaudeSonnetModel(e.target.value)}
+                        placeholder={t("apiSetup.claudeMappingFollowMain", "留空跟随主模型")}
+                        className={cn("h-8 border-0 bg-transparent text-caption shadow-none", fetchedModels.length > 0 && "pr-7")}
+                        disabled={isDisabled}
+                      />
+                      {fetchedModels.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={(e) => openCustomModelPicker('sonnet', e.currentTarget.parentElement!)}
+                          className="absolute right-1 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                          aria-label={t("apiSetup.selectModel", "选择模型...")}
+                        >
+                          <ChevronDown className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor="claude-haiku-model" className="text-caption font-normal text-secondary">
+                      {t("apiSetup.claudeHaikuModel", "Haiku / 快速")}
+                    </Label>
+                    <div className="field-surface relative flex items-center rounded-md">
+                      <Input
+                        id="claude-haiku-model"
+                        type="text"
+                        value={claudeHaikuModel}
+                        onChange={(e) => setClaudeHaikuModel(e.target.value)}
+                        placeholder={t("apiSetup.claudeMappingFollowMain", "留空跟随主模型")}
+                        className={cn("h-8 border-0 bg-transparent text-caption shadow-none", fetchedModels.length > 0 && "pr-7")}
+                        disabled={isDisabled}
+                      />
+                      {fetchedModels.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={(e) => openCustomModelPicker('haiku', e.currentTarget.parentElement!)}
+                          className="absolute right-1 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                          aria-label={t("apiSetup.selectModel", "选择模型...")}
+                        >
+                          <ChevronDown className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label htmlFor="claude-extra-models" className="text-caption font-normal text-secondary">
+                    {t("apiSetup.claudeExtraModels", "更多可选模型")}{' '}
+                    <span className="text-tertiary">· {t("common.optional", "可选")}</span>
+                  </Label>
+                  <div className="field-surface relative flex items-center rounded-md">
+                    <Input
+                      id="claude-extra-models"
+                      type="text"
+                      value={claudeExtraModels}
+                      onChange={(e) => setClaudeExtraModels(e.target.value)}
+                      placeholder={t("apiSetup.claudeExtraModelsPlaceholder", "英文逗号分隔，会一并加入对话模型切换列表")}
+                      className={cn("h-8 border-0 bg-transparent text-caption shadow-none", fetchedModels.length > 0 && "pr-8")}
+                      disabled={isDisabled}
+                    />
+                    {fetchedModels.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={(e) => openCustomModelPicker('extra', e.currentTarget.parentElement!)}
+                        className="absolute right-1.5 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                        aria-label={t("apiSetup.selectModel", "选择模型...")}
+                      >
+                        <ChevronDown className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {modelError && (
+                  <p className="text-xs text-destructive">{modelError}</p>
+                )}
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-label-sm text-secondary select-none">
+                <input
+                  type="checkbox"
+                  checked={skipConnectionTest}
+                  onChange={(e) => setSkipConnectionTest(e.target.checked)}
+                  disabled={isDisabled}
+                  className="size-3.5 rounded border-border accent-accent"
+                />
+                <span>{t("apiSetup.skipConnectionTest", "跳过连接测试，直接保存配置")}</span>
+              </label>
+            </div>
+          )}
         </div>
       )}
 
@@ -857,16 +1329,44 @@ export function ApiKeyInput({
             </>
           )}
         </div>
-      ) : !isDefaultProviderPreset && (
+      ) : !isDefaultProviderPreset && !(activePreset === 'custom' && protocolMode === 'claude-code') && (
         <div className="space-y-2">
-          <Label htmlFor="connection-default-model" className="font-normal text-secondary">
-            {t("apiSetup.defaultModel", "默认模型")}{' '}
-            <span className="text-tertiary">
-              · {!isBedrock && baseUrl.trim() ? t("common.required", "必填") : t("common.optional", "可选")}
-            </span>
-          </Label>
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="connection-default-model" className="font-normal text-secondary">
+              {t("apiSetup.defaultModel", "默认模型")}{' '}
+              <span className="text-tertiary">
+                · {!isBedrock && baseUrl.trim() ? t("common.required", "必填") : t("common.optional", "可选")}
+              </span>
+            </Label>
+            {!isBedrock && baseUrl.trim() && (
+              <div className="flex items-center gap-2">
+                {fetchedModels.length > 0 && (
+                  <span className="text-caption text-tertiary">
+                    {t("apiSetup.fetchedModelsCount", { count: fetchedModels.length, defaultValue: `已获取 ${fetchedModels.length} 个模型` })}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={isDisabled || fetchingModels}
+                  onClick={handleFetchCustomModels}
+                  className={cn(
+                    "motion-press inline-flex h-6 items-center gap-1 rounded-md px-2 text-caption font-medium ring-1 ring-inset transition-colors",
+                    "bg-raised text-secondary ring-border hover:bg-fill-hover hover:text-foreground",
+                    (isDisabled || fetchingModels) && "opacity-50 pointer-events-none"
+                  )}
+                >
+                  {fetchingModels ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3" />
+                  )}
+                  <span>{fetchingModels ? t("apiSetup.fetchingModels", "拉取中...") : t("apiSetup.fetchModels", "拉取模型")}</span>
+                </button>
+              </div>
+            )}
+          </div>
           <div className={cn(
-            "field-surface rounded-md",
+            "field-surface relative flex items-center rounded-md",
             modelError && "ring-1 ring-destructive/40"
           )}>
             <Input
@@ -878,10 +1378,24 @@ export function ApiKeyInput({
                 setModelError(null)
               }}
               placeholder={t("apiSetup.defaultModelPlaceholder", "例如 gpt-5.2, claude-sonnet-4-5")}
-              className="border-0 bg-transparent shadow-none"
+              className={cn("border-0 bg-transparent shadow-none", fetchedModels.length > 0 && "pr-8")}
               disabled={isDisabled}
             />
+            {fetchedModels.length > 0 && (
+              <button
+                type="button"
+                disabled={isDisabled}
+                onClick={(e) => openCustomModelPicker('default', e.currentTarget.parentElement!)}
+                className="absolute right-1.5 flex size-6 items-center justify-center rounded text-tertiary hover:bg-fill-hover hover:text-foreground"
+                aria-label={t("apiSetup.selectModel", "选择模型...")}
+              >
+                <ChevronDown className="size-3.5" />
+              </button>
+            )}
           </div>
+          {fetchModelsError && (
+            <p className="text-xs text-destructive">{fetchModelsError}</p>
+          )}
           {modelError && (
             <p className="text-xs text-destructive">{modelError}</p>
           )}
@@ -889,6 +1403,70 @@ export function ApiKeyInput({
             {t("apiSetup.defaultModelHint", "可填单个模型 ID，或用英文逗号分隔多个模型（首个为默认模型，末尾用于标题摘要）。")}
           </p>
         </div>
+      )}
+
+      {/* Searchable dropdown for live-fetched custom endpoint models */}
+      {openCustomPicker && customPickerPosition && fetchedModels.length > 0 && (
+        <>
+          <div
+            className="fixed inset-0 z-floating-backdrop"
+            onClick={() => {
+              setOpenCustomPicker(null)
+              setCustomPickerFilter('')
+            }}
+          />
+          <div
+            className="popover-styled fixed z-floating-menu min-w-[240px] overflow-hidden text-foreground"
+            style={{
+              top: customPickerPosition.top,
+              left: customPickerPosition.left,
+              width: customPickerPosition.width,
+            }}
+          >
+            <CommandPrimitive className="min-w-[240px]" shouldFilter={false}>
+              <div className="border-b border-subtle px-3 py-2">
+                <CommandPrimitive.Input
+                  ref={customPickerFilterRef}
+                  value={customPickerFilter}
+                  onValueChange={setCustomPickerFilter}
+                  placeholder={t("apiSetup.searchModels", "搜索模型...")}
+                  autoFocus
+                  className="w-full bg-transparent text-label outline-none placeholder:text-tertiary placeholder:select-none"
+                />
+              </div>
+              <CommandPrimitive.List className="max-h-[240px] overflow-y-auto p-1">
+                {fetchedModels
+                  .filter(m => {
+                    const q = customPickerFilter.trim().toLowerCase()
+                    if (!q) return true
+                    return m.id.toLowerCase().includes(q) || (m.displayName?.toLowerCase().includes(q) ?? false)
+                  })
+                  .map((model) => {
+                    const selected = isCustomModelSelected(model.id)
+                    return (
+                      <CommandPrimitive.Item
+                        key={model.id}
+                        value={model.id}
+                        onSelect={() => handleSelectCustomFetchedModel(model.id)}
+                        className={cn(
+                          "flex min-h-row-menu cursor-pointer select-none items-center justify-between gap-2 rounded-md px-3 py-1 text-label-sm",
+                          "outline-none data-[selected=true]:bg-fill-hover"
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-mono text-caption text-foreground">{model.id}</div>
+                          {model.displayName && (
+                            <div className="truncate text-[11px] text-tertiary">{model.displayName}</div>
+                          )}
+                        </div>
+                        <Check className={cn("size-3 shrink-0", selected ? "opacity-100" : "opacity-0")} />
+                      </CommandPrimitive.Item>
+                    )
+                  })}
+              </CommandPrimitive.List>
+            </CommandPrimitive>
+          </div>
+        </>
       )}
 
       {/* Error message */}
