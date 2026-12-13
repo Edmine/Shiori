@@ -297,7 +297,7 @@ export function ProjectExplorerDrawer({
     <div className="flex-1 flex flex-col min-h-0">
       {/* Quick Scripts Runner Bar (from package.json) */}
       {scripts.length > 0 && onRunInTerminal && (
-        <div className="shrink-0 border-b border-subtle bg-surface-paper/60 px-3 py-1.5">
+        <div className="shrink-0 border-b border-subtle bg-paper/60 px-3 py-1.5">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -324,7 +324,7 @@ export function ProjectExplorerDrawer({
                   type="button"
                   title={`${s.runCmd}\n→ ${s.command}`}
                   onClick={() => onRunInTerminal(s.runCmd)}
-                  className="inline-flex items-center gap-1 rounded-md border border-subtle bg-surface px-2 py-0.5 font-mono text-[10.5px] text-foreground hover:border-accent/60 hover:bg-accent-tint/50 hover:text-accent transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md border border-subtle bg-raised px-2 py-0.5 font-mono text-[10.5px] text-foreground hover:border-accent/60 hover:bg-accent-tint/50 hover:text-accent transition-colors cursor-pointer"
                 >
                   <Play className="size-2.5 text-emerald-600 dark:text-emerald-400" />
                   <span>{s.name}</span>
@@ -336,8 +336,8 @@ export function ProjectExplorerDrawer({
       )}
 
       {/* Search bar */}
-      <div className="shrink-0 border-b border-subtle px-2.5 py-1.5 bg-surface-paper/40 flex items-center gap-1.5">
-        <div className="flex h-7 flex-1 items-center gap-1.5 rounded-md border border-subtle bg-surface-paper px-2 focus-within:border-accent/60">
+      <div className="shrink-0 border-b border-subtle px-2.5 py-1.5 bg-paper/40 flex items-center gap-1.5">
+        <div className="flex h-7 flex-1 items-center gap-1.5 rounded-md border border-subtle bg-paper px-2 focus-within:border-accent/60">
           <Search className="size-3.5 shrink-0 text-tertiary" />
           <input
             type="text"
@@ -402,7 +402,7 @@ export function ProjectExplorerDrawer({
       </div>
 
       {/* Code Preview Viewport */}
-      <div className="flex-1 min-h-0 flex flex-col bg-surface-paper">
+      <div className="flex-1 min-h-0 flex flex-col bg-paper">
         {selectedFile && (
           <div className="shrink-0 flex items-center justify-between gap-2 border-b border-subtle px-3 py-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
@@ -497,7 +497,7 @@ export function ProjectExplorerDrawer({
               <button
                 type="button"
                 onClick={() => handleAskSnippet('explain')}
-                className="inline-flex h-6 items-center gap-1 rounded-md border border-accent/30 bg-surface-paper px-2 text-[11px] font-medium text-foreground hover:bg-accent-tint cursor-pointer"
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-accent/30 bg-paper px-2 text-[11px] font-medium text-foreground hover:bg-accent-tint cursor-pointer"
               >
                 <Sparkles className="size-3 text-accent" />
                 <span>解释</span>
@@ -505,7 +505,7 @@ export function ProjectExplorerDrawer({
               <button
                 type="button"
                 onClick={() => handleAskSnippet('refactor')}
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-accent px-2.5 text-[11px] font-semibold text-accent-foreground hover:opacity-90 cursor-pointer"
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-solid px-2.5 text-[11px] font-semibold text-on-accent hover:opacity-90 cursor-pointer"
               >
                 <Wrench className="size-3" />
                 <span>让 Shiori 重构</span>

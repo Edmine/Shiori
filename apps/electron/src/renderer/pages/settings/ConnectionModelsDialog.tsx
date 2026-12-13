@@ -578,7 +578,7 @@ export function ConnectionModelsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="shrink-0 space-y-2.5 border-b border-subtle bg-surface/40 px-5 py-3">
+        <div className="shrink-0 space-y-2.5 border-b border-subtle bg-raised/40 px-5 py-3">
           {canBrowseCatalog && (
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="inline-flex rounded-md bg-fill-hover p-0.5">
@@ -885,7 +885,7 @@ export function ConnectionModelsDialog({
                       </div>
 
                       {isExpanded && (
-                        <div className="border-t border-subtle bg-surface/50 px-3.5 py-3 space-y-3">
+                        <div className="border-t border-subtle bg-raised/50 px-3.5 py-3 space-y-3">
                           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                             <div className="space-y-1">
                               <label className="text-label-sm font-medium text-secondary">

@@ -431,7 +431,7 @@ export function GitDiffDrawer({
   if (!dirPath || !gitStatus?.isRepo) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-2.5 px-6 text-center">
-        <div className="size-10 rounded-xl border border-subtle bg-surface-paper flex items-center justify-center text-tertiary">
+        <div className="size-10 rounded-xl border border-subtle bg-paper flex items-center justify-center text-tertiary">
           <GitBranch className="size-4.5" />
         </div>
         <div className="space-y-1">
@@ -454,7 +454,7 @@ export function GitDiffDrawer({
   return (
     <div className="flex-1 flex flex-col min-h-0">
       {/* Branch + Aggregate Stats + Workbench Actions Bar */}
-      <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-subtle px-3 py-2 bg-surface-paper/60">
+      <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-subtle px-3 py-2 bg-paper/60">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             title={gitStatus.repoRoot ?? dirPath}
@@ -512,7 +512,7 @@ export function GitDiffDrawer({
             <div
               role="group"
               aria-label={t('gitDiff.viewMode', { defaultValue: 'Diff 视图模式' })}
-              className="inline-flex items-center rounded-md border border-subtle bg-surface-paper p-0.5"
+              className="inline-flex items-center rounded-md border border-subtle bg-paper p-0.5"
             >
               <button
                 type="button"
@@ -558,7 +558,7 @@ export function GitDiffDrawer({
 
       {/* Collapsible Commit Composer */}
       {commitOpen && files.length > 0 && (
-        <div className="shrink-0 border-b border-subtle bg-surface-sunken/50 px-3 py-2.5 space-y-2">
+        <div className="shrink-0 border-b border-subtle bg-sunken/50 px-3 py-2.5 space-y-2">
           <textarea
             rows={2}
             value={commitMessage}
@@ -570,7 +570,7 @@ export function GitDiffDrawer({
               }
             }}
             placeholder="输入 Commit 提交信息…（Ctrl+Enter 提交）"
-            className="w-full resize-none rounded-md border border-subtle bg-surface-paper px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+            className="w-full resize-none rounded-md border border-subtle bg-paper px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
           />
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="inline-flex items-center gap-1.5 text-[11px] text-tertiary cursor-pointer select-none">
@@ -588,7 +588,7 @@ export function GitDiffDrawer({
                 <button
                   type="button"
                   onClick={handleAiCommit}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-subtle bg-surface-paper px-2 text-[11px] text-foreground hover:bg-fill-hover transition-colors cursor-pointer"
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-subtle bg-paper px-2 text-[11px] text-foreground hover:bg-fill-hover transition-colors cursor-pointer"
                 >
                   <Sparkles className="size-3 text-accent" />
                   <span>AI 生成提交</span>
@@ -598,7 +598,7 @@ export function GitDiffDrawer({
                 type="button"
                 disabled={!commitMessage.trim() || committing}
                 onClick={() => void handleCommit()}
-                className="inline-flex h-6 items-center gap-1 rounded-md bg-accent px-2.5 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer"
+                className="inline-flex h-6 items-center gap-1 rounded-md bg-accent-solid px-2.5 text-[11px] font-medium text-on-accent hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed transition-opacity cursor-pointer"
               >
                 {committing ? <Spinner className="size-3" /> : <Check className="size-3" />}
                 <span>提交</span>
@@ -621,7 +621,7 @@ export function GitDiffDrawer({
       ) : (
         <>
           {/* Bulk Stage/Unstage + Filter Strip */}
-          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-subtle px-2.5 py-1.5 bg-surface-paper/40">
+          <div className="shrink-0 flex items-center justify-between gap-2 border-b border-subtle px-2.5 py-1.5 bg-paper/40">
             <div className="flex items-center gap-1.5 text-[11px] text-tertiary">
               <span>已暂存 {stagedCount}</span>
               <span>·</span>
@@ -633,7 +633,7 @@ export function GitDiffDrawer({
                   type="button"
                   disabled={busyPath !== null}
                   onClick={() => void handleStage('all')}
-                  className="inline-flex h-5 items-center gap-1 rounded border border-subtle bg-surface-paper px-1.5 text-[10.5px] text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
+                  className="inline-flex h-5 items-center gap-1 rounded border border-subtle bg-paper px-1.5 text-[10.5px] text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Plus className="size-2.5 text-emerald-600 dark:text-emerald-400" />
                   <span>全部暂存</span>
@@ -644,7 +644,7 @@ export function GitDiffDrawer({
                   type="button"
                   disabled={busyPath !== null}
                   onClick={() => void handleUnstage('all')}
-                  className="inline-flex h-5 items-center gap-1 rounded border border-subtle bg-surface-paper px-1.5 text-[10.5px] text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
+                  className="inline-flex h-5 items-center gap-1 rounded border border-subtle bg-paper px-1.5 text-[10.5px] text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <Minus className="size-2.5 text-amber-600 dark:text-amber-400" />
                   <span>取消暂存</span>
@@ -654,8 +654,8 @@ export function GitDiffDrawer({
           </div>
 
           {files.length >= 4 && (
-            <div className="shrink-0 border-b border-subtle px-2.5 py-1.5 bg-surface-paper/40">
-              <div className="flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-surface-paper px-2 focus-within:border-accent/60">
+            <div className="shrink-0 border-b border-subtle px-2.5 py-1.5 bg-paper/40">
+              <div className="flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-paper px-2 focus-within:border-accent/60">
                 <Search className="size-3.5 shrink-0 text-tertiary" aria-hidden="true" />
                 <input
                   type="text"
@@ -812,7 +812,7 @@ export function GitDiffDrawer({
           </div>
 
           {/* Active File Diff Viewer + Inline Review Comment Composer */}
-          <div className="flex-1 min-h-0 flex flex-col bg-surface-paper">
+          <div className="flex-1 min-h-0 flex flex-col bg-paper">
             {selectedFile && (
               <div className="shrink-0 flex items-center justify-between gap-2 border-b border-subtle px-3 py-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -831,7 +831,7 @@ export function GitDiffDrawer({
                       className={cn(
                         'inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors cursor-pointer',
                         commentComposerOpen
-                          ? 'bg-accent text-accent-foreground'
+                          ? 'bg-accent-solid text-on-accent'
                           : 'text-accent hover:bg-accent-tint',
                       )}
                     >
@@ -925,7 +925,7 @@ export function GitDiffDrawer({
                     value={commentLineRef}
                     onChange={(e) => setCommentLineRef(e.target.value)}
                     placeholder="行号（可选，如 42 或 40-55）"
-                    className="w-44 rounded-md border border-subtle bg-surface-paper px-2 py-1 text-[11.5px] font-mono text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                    className="w-44 rounded-md border border-subtle bg-paper px-2 py-1 text-[11.5px] font-mono text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                   />
                   <span className="text-[11px] text-tertiary truncate">
                     针对 {selectedFile.path}
@@ -945,7 +945,7 @@ export function GitDiffDrawer({
                     }
                   }}
                   placeholder="写下你的修改意见…（Ctrl+Enter 加入批注队列）"
-                  className="w-full resize-none rounded-md border border-subtle bg-surface-paper px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                  className="w-full resize-none rounded-md border border-subtle bg-paper px-2.5 py-1.5 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                 />
                 <div className="flex justify-end gap-1.5">
                   <button
@@ -959,7 +959,7 @@ export function GitDiffDrawer({
                     type="button"
                     disabled={!commentBody.trim()}
                     onClick={handleAddComment}
-                    className="h-6 rounded-md bg-accent px-2.5 text-[11px] font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                    className="h-6 rounded-md bg-accent-solid px-2.5 text-[11px] font-medium text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
                   >
                     加入批注队列
                   </button>
@@ -969,11 +969,11 @@ export function GitDiffDrawer({
 
             {/* Existing comments on the active file */}
             {selectedFileComments.length > 0 && (
-              <div className="shrink-0 border-b border-subtle bg-surface-sunken/40 px-3 py-1.5 space-y-1 max-h-28 overflow-y-auto">
+              <div className="shrink-0 border-b border-subtle bg-sunken/40 px-3 py-1.5 space-y-1 max-h-28 overflow-y-auto">
                 {selectedFileComments.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-start justify-between gap-2 rounded-md border border-accent/25 bg-surface-paper px-2 py-1 text-[11.5px]"
+                    className="flex items-start justify-between gap-2 rounded-md border border-accent/25 bg-paper px-2 py-1 text-[11.5px]"
                   >
                     <div className="min-w-0">
                       {item.lineRef && (
@@ -1035,7 +1035,7 @@ export function GitDiffDrawer({
               {comments.map((c) => (
                 <div
                   key={c.id}
-                  className="flex items-start justify-between gap-2 rounded border border-subtle bg-surface-paper px-2 py-1 text-[11px]"
+                  className="flex items-start justify-between gap-2 rounded border border-subtle bg-paper px-2 py-1 text-[11px]"
                 >
                   <div className="min-w-0">
                     <button
@@ -1077,7 +1077,7 @@ export function GitDiffDrawer({
               <button
                 type="button"
                 onClick={handleSendAllComments}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-accent-foreground hover:opacity-90 transition-opacity cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent-solid px-2.5 text-[11.5px] font-semibold text-on-accent hover:opacity-90 transition-opacity cursor-pointer"
               >
                 <Send className="size-3" />
                 <span>发给 Shiori 修改</span>
@@ -1089,7 +1089,7 @@ export function GitDiffDrawer({
 
       {/* Repo root footer */}
       {gitStatus.repoRoot && (
-        <div className="shrink-0 border-t border-subtle px-3 py-1.5 bg-surface-sunken/40">
+        <div className="shrink-0 border-t border-subtle px-3 py-1.5 bg-sunken/40">
           <button
             type="button"
             onClick={() => window.electronAPI.showInFolder(gitStatus.repoRoot!)}

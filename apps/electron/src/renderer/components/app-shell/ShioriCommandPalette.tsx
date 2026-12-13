@@ -1,13 +1,19 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  BarChart3,
+  BookMarked,
+  Brain,
   Check,
+  Code2,
   DatabaseZap,
   FileCode2,
+  FileText,
   Folder,
   FolderOpen,
   GitBranch,
   Hand,
+  History,
   Keyboard,
   MessageSquareText,
   Moon,
@@ -16,6 +22,7 @@ import {
   Settings,
   SquarePen,
   Sun,
+  TerminalSquare,
   Webhook,
   Zap,
 } from 'lucide-react'
@@ -70,8 +77,8 @@ export interface ShioriCommandPaletteProps {
   onOpenKeyboardShortcuts: () => void
 }
 
-export function dispatchToggleRightPanel(tab: 'diff' | 'files'): void {
-  window.dispatchEvent(new CustomEvent<{ tab: 'diff' | 'files' }>(SHIORI_TOGGLE_RIGHT_PANEL_EVENT, {
+export function dispatchToggleRightPanel(tab: 'diff' | 'explorer' | 'files'): void {
+  window.dispatchEvent(new CustomEvent<{ tab: 'diff' | 'explorer' | 'files' }>(SHIORI_TOGGLE_RIGHT_PANEL_EVENT, {
     detail: { tab },
   }))
 }
@@ -368,11 +375,116 @@ export function ShioriCommandPalette({
               </CommandItem>
 
               <CommandItem
+                value="project explorer code tree 文件树 项目代码 快捷脚本"
+                onSelect={() => runAndClose(() => dispatchToggleRightPanel('explorer'))}
+              >
+                <Code2 className="size-4 text-accent" />
+                <span>{t('explorer.drawerTitle', { defaultValue: '项目代码' })}</span>
+              </CommandItem>
+
+              <CommandItem
                 value={`session files 会话文件 ${t('commandPalette.openFiles', { defaultValue: '查看会话文件' })}`}
                 onSelect={() => runAndClose(() => dispatchToggleRightPanel('files'))}
               >
                 <FolderOpen className="size-4" />
                 <span>{t('commandPalette.openFiles', { defaultValue: '查看会话文件' })}</span>
+              </CommandItem>
+
+              <CommandItem
+                value="checkpoint rewind timeline 快照 回滚 /rewind"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(new CustomEvent('shiori:open-rewind', { detail: { sessionId: activeSessionId } })),
+                  )
+                }
+              >
+                <History className="size-4 text-accent" />
+                <span>{t('checkpoint.dialogTitle', { defaultValue: 'Checkpoint & Rewind 时间线' })}</span>
+                <CommandShortcut>/rewind</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="terminal shell console 终端 /terminal"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(new CustomEvent('shiori:toggle-terminal', { detail: { sessionId: activeSessionId } })),
+                  )
+                }
+              >
+                <TerminalSquare className="size-4 text-accent" />
+                <span>{t('terminal.headerTooltip', { defaultValue: '内置终端 (Ctrl+`)' })}</span>
+                <CommandShortcut>Ctrl+`</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="memory center MEMORY.md 分层记忆中心 个人偏好 /memory"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(new CustomEvent('shiori:open-memory', { detail: { sessionId: activeSessionId } })),
+                  )
+                }
+              >
+                <Brain className="size-4 text-accent" />
+                <span>分层记忆中心 (Memory Center)</span>
+                <CommandShortcut>/memory</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="cost cache telemetry usage dashboard 用量 成本 缓存 仪表盘 /cost"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(
+                      new CustomEvent('shiori:open-telemetry', { detail: { sessionId: activeSessionId, tab: 'telemetry' } }),
+                    ),
+                  )
+                }
+              >
+                <BarChart3 className="size-4 text-accent" />
+                <span>成本与缓存仪表盘</span>
+                <CommandShortcut>/cost</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="hooks studio automations 钩子 自动化 /hooks"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(
+                      new CustomEvent('shiori:open-telemetry', { detail: { sessionId: activeSessionId, tab: 'hooks' } }),
+                    ),
+                  )
+                }
+              >
+                <Webhook className="size-4 text-accent" />
+                <span>可视化 Hooks 工作室</span>
+                <CommandShortcut>/hooks</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="prompt library templates 模板库 /prompts"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(new CustomEvent('shiori:open-prompts', { detail: { sessionId: activeSessionId } })),
+                  )
+                }
+              >
+                <BookMarked className="size-4 text-accent" />
+                <span>Prompt 模板库</span>
+                <CommandShortcut>/prompts</CommandShortcut>
+              </CommandItem>
+
+              <CommandItem
+                value="export html report 导出 离线报告 /export-html"
+                onSelect={() =>
+                  runAndClose(() =>
+                    window.dispatchEvent(
+                      new CustomEvent('shiori:export-session', { detail: { sessionId: activeSessionId, format: 'html' } }),
+                    ),
+                  )
+                }
+              >
+                <FileText className="size-4 text-accent" />
+                <span>导出精美离线 HTML 报告</span>
+                <CommandShortcut>/export-html</CommandShortcut>
               </CommandItem>
             </>
           )}

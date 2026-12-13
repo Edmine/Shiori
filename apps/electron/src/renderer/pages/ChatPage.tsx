@@ -899,7 +899,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
             }
             style={rightPanelTab === 'diff' || rightPanelTab === 'explorer' ? { width: diffDrawerWidth } : undefined}
             className={cn(
-              'relative shrink-0 border-l border-subtle bg-surface-sunken/50 flex flex-col min-h-0 max-w-[56vw]',
+              'relative shrink-0 border-l border-subtle bg-sunken/50 flex flex-col min-h-0 max-w-[56vw]',
               rightPanelTab === 'files' && 'w-[292px]',
               isResizingDrawer && 'select-none',
             )}

@@ -309,7 +309,7 @@ export function ContextUsageChip({
                     }
                   }}
                   placeholder="压缩保留重点（可选，如：保留 API 契约）"
-                  className="w-full rounded-md border border-subtle bg-surface-paper px-2 py-1 text-[11.5px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary disabled:opacity-50"
+                  className="w-full rounded-md border border-subtle bg-paper px-2 py-1 text-[11.5px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary disabled:opacity-50"
                 />
                 <button
                   type="button"

@@ -346,7 +346,7 @@ export function IntegratedTerminalPanel({
     <section
       aria-label="内置终端"
       style={{ height }}
-      className="relative shrink-0 border-t border-subtle bg-surface-sunken/70 flex flex-col min-h-[140px]"
+      className="relative shrink-0 border-t border-subtle bg-sunken/70 flex flex-col min-h-[140px]"
     >
       {/* Top resize sash */}
       <div
@@ -357,7 +357,7 @@ export function IntegratedTerminalPanel({
       />
 
       {/* Tab & Action Header */}
-      <div className="shrink-0 flex h-8 items-center justify-between gap-2 border-b border-subtle bg-surface-paper/75 px-2.5">
+      <div className="shrink-0 flex h-8 items-center justify-between gap-2 border-b border-subtle bg-paper/75 px-2.5">
         <div className="flex items-center gap-1 min-w-0 overflow-x-auto">
           <TerminalSquare className="size-3.5 shrink-0 text-accent mr-0.5" />
           {tabs.map((tab) => {
@@ -398,7 +398,7 @@ export function IntegratedTerminalPanel({
             value={shellKind}
             onChange={(e) => setShellKind(e.target.value as TerminalShellKind)}
             aria-label="选择 Shell 类型"
-            className="h-6 rounded border border-subtle bg-surface-paper px-1 text-[10.5px] text-tertiary outline-none"
+            className="h-6 rounded border border-subtle bg-paper px-1 text-[10.5px] text-foreground outline-none [color-scheme:inherit]"
           >
             <option value="auto">默认 Shell</option>
             <option value="powershell">PowerShell</option>
@@ -511,7 +511,7 @@ export function IntegratedTerminalPanel({
           e.preventDefault()
           void handleSendCommand(commandInput)
         }}
-        className="shrink-0 flex items-center gap-2 border-t border-subtle bg-surface-paper px-3 py-1.5"
+        className="shrink-0 flex items-center gap-2 border-t border-subtle bg-paper px-3 py-1.5"
       >
         <span className="shrink-0 font-mono text-[11.5px] text-accent font-semibold select-none">
           {dirShortName} ❯

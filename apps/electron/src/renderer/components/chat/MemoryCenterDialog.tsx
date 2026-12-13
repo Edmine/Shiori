@@ -7,6 +7,7 @@
  */
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   Brain,
   Check,
@@ -171,9 +172,9 @@ export function MemoryCenterDialog({
 
   if (!open) return null
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-modal flex items-center justify-center bg-scrim backdrop-blur-[3px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="分层记忆中心"
@@ -181,7 +182,7 @@ export function MemoryCenterDialog({
         if (e.target === e.currentTarget && !saving) onClose()
       }}
     >
-      <div className="flex h-[min(80vh,660px)] w-[min(92vw,820px)] flex-col overflow-hidden rounded-xl border border-subtle bg-surface-elevated shadow-2xl">
+      <div className="flex h-[min(80vh,660px)] w-[min(92vw,820px)] flex-col overflow-hidden rounded-xl border border-default bg-floating shadow-elev-3">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-subtle px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -228,7 +229,7 @@ export function MemoryCenterDialog({
         </div>
 
         {/* Tabs */}
-        <div className="flex shrink-0 items-center gap-1 border-b border-subtle bg-surface-sunken/30 px-4 py-2">
+        <div className="flex shrink-0 items-center gap-1 border-b border-subtle bg-sunken/30 px-4 py-2">
           <button
             type="button"
             onClick={() => setTab('project')}
@@ -272,7 +273,7 @@ export function MemoryCenterDialog({
                 <select
                   value={selectedTargetId}
                   onChange={(e) => setSelectedTargetId(e.target.value)}
-                  className="h-7 rounded-md border border-subtle bg-surface px-2 text-xs text-foreground outline-none focus:border-accent/60"
+                  className="h-7 rounded-md border border-subtle bg-paper px-2 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:inherit]"
                 >
                   {(snapshot?.targets ?? []).map((t) => (
                     <option key={t.id} value={t.id}>
@@ -289,14 +290,14 @@ export function MemoryCenterDialog({
             </div>
 
             {/* Quick Append Bar */}
-            <div className="shrink-0 rounded-lg border border-subtle bg-surface-sunken/40 p-2.5 space-y-2">
+            <div className="shrink-0 rounded-lg border border-subtle bg-sunken/40 p-2.5 space-y-2">
               <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={quickHeading}
                   onChange={(e) => setQuickHeading(e.target.value)}
                   placeholder="快速追加条目主题（可选，默认带今日日期）"
-                  className="w-60 rounded-md border border-subtle bg-surface-paper px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                  className="w-60 rounded-md border border-subtle bg-paper px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                 />
                 <input
                   type="text"
@@ -309,13 +310,13 @@ export function MemoryCenterDialog({
                     }
                   }}
                   placeholder="输入一条新的架构约定、踩坑记录或项目偏好，回车追加…"
-                  className="flex-1 min-w-0 rounded-md border border-subtle bg-surface-paper px-2.5 py-1 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                  className="flex-1 min-w-0 rounded-md border border-subtle bg-paper px-2.5 py-1 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                 />
                 <button
                   type="button"
                   disabled={!quickNote.trim() || saving}
                   onClick={() => void handleAppendQuickNote()}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent-solid px-2.5 text-xs font-medium text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
                 >
                   <Plus className="size-3.5" />
                   <span>追加</span>
@@ -328,7 +329,7 @@ export function MemoryCenterDialog({
               value={projectDraft}
               onChange={(e) => setProjectDraft(e.target.value)}
               placeholder="# 项目持久记忆&#10;&#10;记录跨会话需要 Shiori 记住的架构决策、规范与避坑经验…"
-              className="flex-1 min-h-0 w-full resize-none rounded-lg border border-subtle bg-surface-paper p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+              className="flex-1 min-h-0 w-full resize-none rounded-lg border border-subtle bg-paper p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
             />
 
             <div className="flex shrink-0 items-center justify-between">
@@ -339,7 +340,7 @@ export function MemoryCenterDialog({
                 type="button"
                 disabled={saving || !activeTarget}
                 onClick={() => void handleSaveProject()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3.5 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
               >
                 {saving ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
                 <span>保存 MEMORY.md</span>
@@ -355,7 +356,7 @@ export function MemoryCenterDialog({
                 value={userDraft.notes}
                 onChange={(e) => setUserDraft((prev) => ({ ...prev, notes: e.target.value }))}
                 placeholder="例如：偏好 TypeScript + Bun、回答先给结论再给细节、偏好简洁无冗余的 diff…"
-                className="w-full resize-y rounded-lg border border-subtle bg-surface-paper p-2.5 text-xs leading-relaxed text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                className="w-full resize-y rounded-lg border border-subtle bg-paper p-2.5 text-xs leading-relaxed text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
               />
             </div>
 
@@ -367,7 +368,7 @@ export function MemoryCenterDialog({
                   value={userDraft.tasteAesthetics}
                   onChange={(e) => setUserDraft((prev) => ({ ...prev, tasteAesthetics: e.target.value }))}
                   placeholder="例如：纸墨极简、瑞士网格排版、建筑空间感、克制高质感…"
-                  className="w-full resize-none rounded-lg border border-subtle bg-surface-paper p-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                  className="w-full resize-none rounded-lg border border-subtle bg-paper p-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                 />
               </div>
               <div className="space-y-1.5">
@@ -377,7 +378,7 @@ export function MemoryCenterDialog({
                   value={userDraft.tasteAvoid}
                   onChange={(e) => setUserDraft((prev) => ({ ...prev, tasteAvoid: e.target.value }))}
                   placeholder="例如：不要彩虹渐变 SaaS 卡片、不要废话客套、不要无意义表情墙…"
-                  className="w-full resize-none rounded-lg border border-subtle bg-surface-paper p-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                  className="w-full resize-none rounded-lg border border-subtle bg-paper p-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                 />
               </div>
             </div>
@@ -389,7 +390,7 @@ export function MemoryCenterDialog({
                 value={userDraft.tasteReferences}
                 onChange={(e) => setUserDraft((prev) => ({ ...prev, tasteReferences: e.target.value }))}
                 placeholder="例如：Linear, Teenage Engineering, 原研哉, Dieter Rams…"
-                className="w-full rounded-lg border border-subtle bg-surface-paper px-2.5 py-2 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                className="w-full rounded-lg border border-subtle bg-paper px-2.5 py-2 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
               />
             </div>
 
@@ -401,7 +402,7 @@ export function MemoryCenterDialog({
                 type="button"
                 disabled={saving}
                 onClick={() => void handleSaveUser()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3.5 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
               >
                 {saving ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
                 <span>保存个人记忆</span>
@@ -410,6 +411,7 @@ export function MemoryCenterDialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

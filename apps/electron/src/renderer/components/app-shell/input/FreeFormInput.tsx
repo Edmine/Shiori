@@ -1306,7 +1306,25 @@ export function FreeFormInput({
 
   // Submit message - backend handles queueing and interruption
   const submitMessage = React.useCallback(() => {
-    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
+    const trimmedInput = input.trim()
+    // Intercept local slash commands typed manually (without clicking the popup menu)
+    if (attachments.length === 0 && followUpItems.length === 0 && trimmedInput.startsWith('/')) {
+      const localCmdMatch = trimmedInput.match(
+        /^\/(review|rewind|init|diff|terminal|memory|cost|hooks|prompts|export|export-html)$/i,
+      )
+      if (localCmdMatch) {
+        const cmdId = localCmdMatch[1]!.toLowerCase() as SlashCommandId
+        setInput('')
+        if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
+        onInputChange?.('')
+        prevInputValueRef.current = ''
+        handleSlashCommand(cmdId)
+        requestAnimationFrame(() => richInputRef.current?.focus())
+        return true
+      }
+    }
+
+    const hasContent = trimmedInput || attachments.length > 0 || followUpItems.length > 0
     if (!hasContent || disabled) return false
 
     // Tutorial may disable sending to guide user through specific steps
@@ -1354,7 +1372,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [input, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir, showAttachmentSizeProblem])
+  }, [input, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, handleSlashCommand, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir, showAttachmentSizeProblem])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1380,6 +1398,13 @@ export function FreeFormInput({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // During IME composition, ESC should cancel composition, not trigger app/menu ESC behavior.
     if (e.key === 'Escape' && e.nativeEvent.isComposing) {
+      return
+    }
+
+    // Alt+Enter while processing enqueues the current prompt into the FIFO next-turn queue
+    if (e.key === 'Enter' && e.altKey && isProcessing && input.trim().length > 0 && !disabled && !disableSend) {
+      e.preventDefault()
+      handleEnqueueCurrentInput()
       return
     }
 
@@ -1773,7 +1798,7 @@ export function FreeFormInput({
               {queuedPrompts.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="flex items-center justify-between gap-2 rounded border border-subtle bg-surface-paper/90 px-2 py-1 text-[11.5px]"
+                  className="flex items-center justify-between gap-2 rounded border border-subtle bg-paper/90 px-2 py-1 text-[11.5px]"
                 >
                   <span className="shrink-0 font-mono text-[10px] text-tertiary">#{idx + 1}</span>
                   <span className="flex-1 truncate text-foreground/90" title={item.text}>

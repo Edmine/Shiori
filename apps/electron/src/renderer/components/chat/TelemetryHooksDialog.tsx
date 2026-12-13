@@ -13,6 +13,7 @@
  */
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   BarChart3,
   Check,
@@ -287,9 +288,9 @@ export function TelemetryHooksDialog({
   const maxDailyTokens = Math.max(1, ...(telemetry?.daily.map((d) => d.totalTokens) ?? [1]))
   const maxModelTokens = Math.max(1, ...(telemetry?.byModel.map((m) => m.totalTokens) ?? [1]))
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-modal flex items-center justify-center bg-scrim backdrop-blur-[3px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="用量仪表盘与 Hooks 工作室"
@@ -297,7 +298,7 @@ export function TelemetryHooksDialog({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[min(84vh,700px)] w-[min(94vw,920px)] flex-col overflow-hidden rounded-xl border border-subtle bg-surface-elevated shadow-2xl">
+      <div className="flex h-[min(84vh,700px)] w-[min(94vw,920px)] flex-col overflow-hidden rounded-xl border border-default bg-floating shadow-elev-3">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-subtle px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -339,7 +340,7 @@ export function TelemetryHooksDialog({
         </div>
 
         {/* Tabs */}
-        <div className="flex shrink-0 items-center gap-1 border-b border-subtle bg-surface-sunken/30 px-4 py-2">
+        <div className="flex shrink-0 items-center gap-1 border-b border-subtle bg-sunken/30 px-4 py-2">
           <button
             type="button"
             onClick={() => setTab('telemetry')}
@@ -385,7 +386,7 @@ export function TelemetryHooksDialog({
               <>
                 {/* 4 KPI Cards */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  <div className="rounded-lg border border-subtle bg-surface p-3 space-y-1">
+                  <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
                       <span>累计成本</span>
                       <DollarSign className="size-3.5 text-accent" />
@@ -398,7 +399,7 @@ export function TelemetryHooksDialog({
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-subtle bg-surface p-3 space-y-1">
+                  <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
                       <span>总 Token 吞吐</span>
                       <Zap className="size-3.5 text-accent" />
@@ -411,7 +412,7 @@ export function TelemetryHooksDialog({
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-subtle bg-surface p-3 space-y-1">
+                  <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
                       <span>Prompt Cache 命中率</span>
                       <Sparkles className="size-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -424,7 +425,7 @@ export function TelemetryHooksDialog({
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-subtle bg-surface p-3 space-y-1">
+                  <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
                       <span>缓存估算节省</span>
                       <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
@@ -439,7 +440,7 @@ export function TelemetryHooksDialog({
                 </div>
 
                 {/* 14-Day Daily Bar Chart */}
-                <div className="rounded-lg border border-subtle bg-surface p-3.5 space-y-2.5">
+                <div className="rounded-lg border border-subtle bg-raised p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-foreground">近 14 天每日 Token 趋势</span>
                     <span className="text-[11px] text-tertiary">悬停柱状条查看当日明细</span>
@@ -476,7 +477,7 @@ export function TelemetryHooksDialog({
 
                 {/* Model Breakdown + Top Sessions */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <div className="rounded-lg border border-subtle bg-surface p-3.5 space-y-2.5">
+                  <div className="rounded-lg border border-subtle bg-raised p-3.5 space-y-2.5">
                     <div className="text-xs font-semibold text-foreground">按模型分布</div>
                     {telemetry.byModel.length === 0 ? (
                       <p className="text-xs text-tertiary py-4 text-center">暂无模型用量数据</p>
@@ -504,7 +505,7 @@ export function TelemetryHooksDialog({
                     )}
                   </div>
 
-                  <div className="rounded-lg border border-subtle bg-surface p-3.5 space-y-2">
+                  <div className="rounded-lg border border-subtle bg-raised p-3.5 space-y-2">
                     <div className="text-xs font-semibold text-foreground">Top 消耗会话排行</div>
                     {telemetry.topSessions.length === 0 ? (
                       <p className="text-xs text-tertiary py-4 text-center">暂无会话消耗记录</p>
@@ -543,7 +544,7 @@ export function TelemetryHooksDialog({
                     key={tpl.title}
                     type="button"
                     onClick={() => setForm({ ...tpl.preset })}
-                    className="rounded-lg border border-subtle bg-surface p-2.5 text-left hover:border-accent/60 hover:bg-accent-tint/25 transition-colors cursor-pointer space-y-1"
+                    className="rounded-lg border border-subtle bg-raised p-2.5 text-left hover:border-accent/60 hover:bg-accent-tint/25 transition-colors cursor-pointer space-y-1"
                   >
                     <div className="text-xs font-semibold text-foreground">{tpl.title}</div>
                     <div className="text-[11px] text-tertiary leading-snug">{tpl.desc}</div>
@@ -555,7 +556,7 @@ export function TelemetryHooksDialog({
             {/* Visual Hook Builder Form */}
             <form
               onSubmit={(e) => void handleCreateHook(e)}
-              className="rounded-lg border border-subtle bg-surface p-3.5 space-y-3"
+              className="rounded-lg border border-subtle bg-raised p-3.5 space-y-3"
             >
               <div className="text-xs font-semibold text-foreground">新建自动化 Hook 规则</div>
 
@@ -565,7 +566,7 @@ export function TelemetryHooksDialog({
                   <select
                     value={form.eventName}
                     onChange={(e) => setForm((prev) => ({ ...prev, eventName: e.target.value }))}
-                    className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2 text-xs text-foreground outline-none focus:border-accent/60"
+                    className="h-8 w-full rounded-md border border-subtle bg-paper px-2 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:inherit]"
                   >
                     {HOOK_EVENTS.map((ev) => (
                       <option key={ev.value} value={ev.value}>
@@ -583,7 +584,7 @@ export function TelemetryHooksDialog({
                     value={form.name}
                     onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
                     placeholder="例如：保存后自动 Typecheck"
-                    className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                    className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                   />
                 </div>
 
@@ -595,7 +596,7 @@ export function TelemetryHooksDialog({
                       value={form.cron ?? ''}
                       onChange={(e) => setForm((prev) => ({ ...prev, cron: e.target.value }))}
                       placeholder="0 9 * * 1-5"
-                      className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                      className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                     />
                   </div>
                 ) : (
@@ -606,7 +607,7 @@ export function TelemetryHooksDialog({
                       value={form.matcher ?? ''}
                       onChange={(e) => setForm((prev) => ({ ...prev, matcher: e.target.value }))}
                       placeholder="例如：Edit|Write 或 Bash"
-                      className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                      className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                     />
                   </div>
                 )}
@@ -623,7 +624,7 @@ export function TelemetryHooksDialog({
                         actionType: e.target.value as CreateAutomationHookInput['actionType'],
                       }))
                     }
-                    className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2 text-xs text-foreground outline-none focus:border-accent/60"
+                    className="h-8 w-full rounded-md border border-subtle bg-paper px-2 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:inherit]"
                   >
                     <option value="prompt">触发 Agent Prompt</option>
                     <option value="webhook">发送 HTTP Webhook</option>
@@ -646,7 +647,7 @@ export function TelemetryHooksDialog({
                       value={form.prompt ?? ''}
                       onChange={(e) => setForm((prev) => ({ ...prev, prompt: e.target.value }))}
                       placeholder="触发时发送给 Agent 的指令…"
-                      className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                      className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                     />
                   ) : form.actionType === 'webhook' ? (
                     <input
@@ -655,7 +656,7 @@ export function TelemetryHooksDialog({
                       value={form.webhookUrl ?? ''}
                       onChange={(e) => setForm((prev) => ({ ...prev, webhookUrl: e.target.value }))}
                       placeholder="https://hooks.example.com/notify"
-                      className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                      className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                     />
                   ) : (
                     <input
@@ -664,7 +665,7 @@ export function TelemetryHooksDialog({
                       value={form.scriptPath ?? ''}
                       onChange={(e) => setForm((prev) => ({ ...prev, scriptPath: e.target.value }))}
                       placeholder="scripts/post-edit-check.ts"
-                      className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                      className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 font-mono text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                     />
                   )}
                 </div>
@@ -674,7 +675,7 @@ export function TelemetryHooksDialog({
                 <button
                   type="submit"
                   disabled={creatingHook}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3.5 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
                 >
                   {creatingHook ? <Spinner className="size-3" /> : <Plus className="size-3.5" />}
                   <span>添加并写入 automations.json</span>
@@ -688,11 +689,11 @@ export function TelemetryHooksDialog({
                 当前工作区已配置 Hooks ({hooks.length})
               </div>
               {hooks.length === 0 ? (
-                <div className="rounded-lg border border-subtle bg-surface px-4 py-6 text-center text-xs text-tertiary">
+                <div className="rounded-lg border border-subtle bg-raised px-4 py-6 text-center text-xs text-tertiary">
                   当前工作区还没有配置 Hook，点击上方模板即可快速创建。
                 </div>
               ) : (
-                <div className="rounded-lg border border-subtle bg-surface divide-y divide-subtle/60">
+                <div className="rounded-lg border border-subtle bg-raised divide-y divide-subtle/60">
                   {hooks.map((row) => (
                     <div key={row.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <div className="min-w-0 space-y-0.5">
@@ -702,12 +703,12 @@ export function TelemetryHooksDialog({
                           </span>
                           <span className="text-xs font-medium text-foreground">{row.name}</span>
                           {row.matcher && (
-                            <span className="rounded border border-subtle bg-surface-sunken px-1.5 py-px font-mono text-[10px] text-tertiary">
+                            <span className="rounded border border-subtle bg-sunken px-1.5 py-px font-mono text-[10px] text-tertiary">
                               /{row.matcher}/
                             </span>
                           )}
                           {row.cron && (
-                            <span className="rounded border border-subtle bg-surface-sunken px-1.5 py-px font-mono text-[10px] text-tertiary">
+                            <span className="rounded border border-subtle bg-sunken px-1.5 py-px font-mono text-[10px] text-tertiary">
                               cron: {row.cron}
                             </span>
                           )}
@@ -745,6 +746,7 @@ export function TelemetryHooksDialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

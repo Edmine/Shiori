@@ -9,6 +9,7 @@
  */
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   BookmarkPlus,
@@ -200,9 +201,9 @@ export function RewindDialog({
   const canChat = Boolean(preview?.canRewindChat) && !isProcessing && !executingMode
   const canBoth = canCode && canChat
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-modal flex items-center justify-center bg-scrim backdrop-blur-[3px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label={t('checkpoint.dialogTitle', { defaultValue: 'Checkpoint & Rewind 时间线' })}
@@ -210,7 +211,7 @@ export function RewindDialog({
         if (e.target === e.currentTarget && !executingMode) onClose()
       }}
     >
-      <div className="flex h-[min(78vh,640px)] w-[min(92vw,860px)] flex-col overflow-hidden rounded-xl border border-subtle bg-surface-elevated shadow-2xl">
+      <div className="flex h-[min(78vh,640px)] w-[min(92vw,860px)] flex-col overflow-hidden rounded-xl border border-default bg-floating shadow-elev-3">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-subtle px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -234,7 +235,7 @@ export function RewindDialog({
               type="button"
               onClick={handleCreateManual}
               disabled={creatingManual || Boolean(executingMode)}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-surface px-2.5 text-[12px] font-medium text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-raised px-2.5 text-[12px] font-medium text-foreground hover:bg-fill-hover disabled:opacity-50 transition-colors cursor-pointer"
             >
               {creatingManual ? <Spinner className="size-3" /> : <BookmarkPlus className="size-3.5 text-accent" />}
               <span>{t('checkpoint.saveSnapshot', { defaultValue: '手动存快照' })}</span>
@@ -263,7 +264,7 @@ export function RewindDialog({
         {/* Body: Left timeline + Right impact preview */}
         <div className="flex flex-1 min-h-0 overflow-hidden">
           {/* Left column: Checkpoint list */}
-          <div className="w-[300px] shrink-0 border-r border-subtle bg-surface-sunken/40 flex flex-col min-h-0">
+          <div className="w-[300px] shrink-0 border-r border-subtle bg-sunken/40 flex flex-col min-h-0">
             <div className="px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-tertiary border-b border-subtle/60">
               {t('checkpoint.snapshotsCount', {
                 count: checkpoints.length,
@@ -368,7 +369,7 @@ export function RewindDialog({
               ) : preview ? (
                 <>
                   {/* Snapshot summary card */}
-                  <div className="rounded-lg border border-subtle bg-surface p-3 space-y-2">
+                  <div className="rounded-lg border border-subtle bg-raised p-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-foreground">
                         {preview.checkpoint.isBackup
@@ -382,7 +383,7 @@ export function RewindDialog({
                       </span>
                     </div>
                     {preview.checkpoint.promptText && (
-                      <div className="rounded-md bg-surface-sunken/70 px-2.5 py-2 text-[12px] text-foreground/85 whitespace-pre-wrap max-h-24 overflow-y-auto">
+                      <div className="rounded-md bg-sunken/70 px-2.5 py-2 text-[12px] text-foreground/85 whitespace-pre-wrap max-h-24 overflow-y-auto">
                         {preview.checkpoint.promptText}
                       </div>
                     )}
@@ -406,7 +407,7 @@ export function RewindDialog({
                   </div>
 
                   {preview.note && (
-                    <div className="rounded-lg border border-subtle bg-surface-sunken/60 px-3 py-2 text-[11.5px] text-tertiary">
+                    <div className="rounded-lg border border-subtle bg-sunken/60 px-3 py-2 text-[11.5px] text-tertiary">
                       {preview.note}
                     </div>
                   )}
@@ -419,12 +420,12 @@ export function RewindDialog({
                     {!preview.canRewindCode ? (
                       <p className="text-xs text-tertiary py-3">当前快照不包含 Git 代码树。</p>
                     ) : preview.files.length === 0 ? (
-                      <div className="flex items-center gap-2 rounded-lg border border-subtle bg-surface px-3 py-3 text-xs text-emerald-700 dark:text-emerald-300">
+                      <div className="flex items-center gap-2 rounded-lg border border-subtle bg-raised px-3 py-3 text-xs text-emerald-700 dark:text-emerald-300">
                         <CheckCircle2 className="size-4 shrink-0" />
                         <span>当前工作区文件内容与该快照完全一致，无需修改文件。</span>
                       </div>
                     ) : (
-                      <div className="rounded-lg border border-subtle bg-surface divide-y divide-subtle/60 max-h-[260px] overflow-y-auto">
+                      <div className="rounded-lg border border-subtle bg-raised divide-y divide-subtle/60 max-h-[260px] overflow-y-auto">
                         {preview.files.map((file) => {
                           const badge = actionBadge(file.action)
                           return (
@@ -474,7 +475,7 @@ export function RewindDialog({
             </div>
 
             {/* Action footer */}
-            <div className="shrink-0 border-t border-subtle bg-surface-sunken/30 px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
+            <div className="shrink-0 border-t border-subtle bg-sunken/30 px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[11px] text-tertiary">
                 提示：回滚对话会自动把该轮原指令回填到输入框
               </span>
@@ -483,7 +484,7 @@ export function RewindDialog({
                   type="button"
                   disabled={!canChat}
                   onClick={() => void handleExecuteRewind('chat_only')}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-surface px-3 text-xs font-medium text-foreground hover:bg-fill-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-raised px-3 text-xs font-medium text-foreground hover:bg-fill-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   {executingMode === 'chat_only' && <Spinner className="size-3" />}
                   <span>仅回滚对话</span>
@@ -492,7 +493,7 @@ export function RewindDialog({
                   type="button"
                   disabled={!canCode}
                   onClick={() => void handleExecuteRewind('code_only')}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-surface px-3 text-xs font-medium text-foreground hover:bg-fill-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-raised px-3 text-xs font-medium text-foreground hover:bg-fill-hover disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                 >
                   {executingMode === 'code_only' && <Spinner className="size-3" />}
                   <span>仅回滚代码</span>
@@ -501,7 +502,7 @@ export function RewindDialog({
                   type="button"
                   disabled={!canBoth}
                   onClick={() => void handleExecuteRewind('code_and_chat')}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3.5 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity cursor-pointer"
                 >
                   {executingMode === 'code_and_chat' ? (
                     <Spinner className="size-3" />
@@ -515,6 +516,7 @@ export function RewindDialog({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

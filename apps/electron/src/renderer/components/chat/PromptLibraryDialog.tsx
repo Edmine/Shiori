@@ -3,6 +3,7 @@
  */
 
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import {
   BookMarked,
   Copy,
@@ -126,9 +127,9 @@ export function PromptLibraryDialog({
 
   if (!open) return null
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-modal flex items-center justify-center bg-scrim backdrop-blur-[3px] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Prompt 模板库"
@@ -136,7 +137,7 @@ export function PromptLibraryDialog({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[min(80vh,650px)] w-[min(92vw,860px)] flex-col overflow-hidden rounded-xl border border-subtle bg-surface-elevated shadow-2xl">
+      <div className="flex h-[min(80vh,650px)] w-[min(92vw,860px)] flex-col overflow-hidden rounded-xl border border-default bg-floating shadow-elev-3">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-subtle px-4 py-3">
           <div className="flex items-center gap-2 min-w-0">
@@ -155,7 +156,7 @@ export function PromptLibraryDialog({
             <button
               type="button"
               onClick={() => setCreating((v) => !v)}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-subtle bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-fill-hover cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-subtle bg-raised px-2.5 text-xs font-medium text-foreground hover:bg-fill-hover cursor-pointer"
             >
               <Plus className="size-3.5 text-accent" />
               <span>{creating ? '返回列表' : '新建模板'}</span>
@@ -183,7 +184,7 @@ export function PromptLibraryDialog({
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="例如：API 接口契约设计"
-                  className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60"
+                  className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60"
                 />
               </div>
               <div className="space-y-1">
@@ -193,7 +194,7 @@ export function PromptLibraryDialog({
                   value={newDesc}
                   onChange={(e) => setNewDesc(e.target.value)}
                   placeholder="例如：生成 OpenAPI + Zod 校验代码"
-                  className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60"
+                  className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60"
                 />
               </div>
             </div>
@@ -206,7 +207,7 @@ export function PromptLibraryDialog({
                 value={newBody}
                 onChange={(e) => setNewBody(e.target.value)}
                 placeholder={'请为 {{resource}} 设计 REST/RPC 接口，满足约束：{{requirements}}'}
-                className="flex-1 min-h-[200px] w-full resize-none rounded-lg border border-subtle bg-surface-paper p-3 font-mono text-xs leading-relaxed text-foreground outline-none focus:border-accent/60"
+                className="flex-1 min-h-[200px] w-full resize-none rounded-lg border border-subtle bg-paper p-3 font-mono text-xs leading-relaxed text-foreground outline-none focus:border-accent/60"
               />
             </div>
             <div className="flex justify-end gap-2">
@@ -219,7 +220,7 @@ export function PromptLibraryDialog({
               </button>
               <button
                 type="submit"
-                className="h-8 rounded-md bg-accent px-4 text-xs font-semibold text-accent-foreground hover:opacity-90 cursor-pointer"
+                className="h-8 rounded-md bg-accent-solid px-4 text-xs font-semibold text-on-accent hover:opacity-90 cursor-pointer"
               >
                 保存模板
               </button>
@@ -228,9 +229,9 @@ export function PromptLibraryDialog({
         ) : (
           <div className="flex flex-1 min-h-0 overflow-hidden">
             {/* Left template list */}
-            <div className="w-[270px] shrink-0 border-r border-subtle bg-surface-sunken/40 flex flex-col min-h-0">
+            <div className="w-[270px] shrink-0 border-r border-subtle bg-sunken/40 flex flex-col min-h-0">
               <div className="p-2 border-b border-subtle/60">
-                <div className="flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-surface-paper px-2">
+                <div className="flex h-7 items-center gap-1.5 rounded-md border border-subtle bg-paper px-2">
                   <Search className="size-3.5 text-tertiary" />
                   <input
                     type="text"
@@ -292,7 +293,7 @@ export function PromptLibraryDialog({
                     </div>
 
                     {variables.length > 0 && (
-                      <div className="space-y-2.5 rounded-lg border border-subtle bg-surface p-3">
+                      <div className="space-y-2.5 rounded-lg border border-subtle bg-raised p-3">
                         <div className="text-[11px] font-medium uppercase tracking-wider text-tertiary">
                           填写变量参数 ({variables.length})
                         </div>
@@ -308,7 +309,7 @@ export function PromptLibraryDialog({
                                 setVarValues((prev) => ({ ...prev, [v]: e.target.value }))
                               }
                               placeholder={`输入 ${v}…`}
-                              className="h-8 w-full rounded-md border border-subtle bg-surface-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                              className="h-8 w-full rounded-md border border-subtle bg-paper px-2.5 text-xs text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                             />
                           </div>
                         ))}
@@ -319,20 +320,20 @@ export function PromptLibraryDialog({
                       <div className="text-[11px] font-medium uppercase tracking-wider text-tertiary">
                         最终 Prompt 预览
                       </div>
-                      <pre className="whitespace-pre-wrap break-words rounded-lg border border-subtle bg-surface-sunken/50 p-3 font-sans text-xs leading-relaxed text-foreground/90">
+                      <pre className="whitespace-pre-wrap break-words rounded-lg border border-subtle bg-sunken/50 p-3 font-sans text-xs leading-relaxed text-foreground/90">
                         {rendered}
                       </pre>
                     </div>
                   </div>
 
-                  <div className="shrink-0 border-t border-subtle bg-surface-sunken/30 px-4 py-3 flex items-center justify-end gap-2">
+                  <div className="shrink-0 border-t border-subtle bg-sunken/30 px-4 py-3 flex items-center justify-end gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         onInsertPrompt(rendered)
                         onClose()
                       }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-surface px-3 text-xs font-medium text-foreground hover:bg-fill-hover cursor-pointer"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-subtle bg-raised px-3 text-xs font-medium text-foreground hover:bg-fill-hover cursor-pointer"
                     >
                       <Copy className="size-3.5" />
                       <span>填入输入框</span>
@@ -343,7 +344,7 @@ export function PromptLibraryDialog({
                         onSendPrompt(rendered)
                         onClose()
                       }}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent px-3.5 text-xs font-semibold text-accent-foreground hover:opacity-90 cursor-pointer"
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md bg-accent-solid px-3.5 text-xs font-semibold text-on-accent hover:opacity-90 cursor-pointer"
                     >
                       <Send className="size-3.5" />
                       <span>立即发送</span>
@@ -355,6 +356,7 @@ export function PromptLibraryDialog({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

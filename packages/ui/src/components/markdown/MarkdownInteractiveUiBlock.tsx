@@ -389,8 +389,9 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
   }, [])
 
   const handleExportHtml = React.useCallback(() => {
-    if (!rawHtml) return
-    const standalone = buildStandaloneExportHtml(rawHtml, {
+    const htmlToExport = editorSource || rawHtml
+    if (!htmlToExport) return
+    const standalone = buildStandaloneExportHtml(htmlToExport, {
       title: widgetTitle,
       theme: readHostThemeSnapshot(),
     })
@@ -404,13 +405,14 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
     document.body.removeChild(link)
     setTimeout(() => URL.revokeObjectURL(url), 1000)
     flashFeedback(t('preview.interactiveUiExported', '已导出 HTML'))
-  }, [rawHtml, widgetTitle, flashFeedback, t])
+  }, [editorSource, rawHtml, widgetTitle, flashFeedback, t])
 
   const handleSaveAsPage = React.useCallback(async () => {
-    if (!rawHtml || !interactiveUi?.onSaveAsPage || isPersisting) return
+    const htmlToSave = editorSource || rawHtml
+    if (!htmlToSave || !interactiveUi?.onSaveAsPage || isPersisting) return
     setIsPersisting(true)
     try {
-      const standalone = buildStandaloneExportHtml(rawHtml, {
+      const standalone = buildStandaloneExportHtml(htmlToSave, {
         title: widgetTitle,
         theme: readHostThemeSnapshot(),
       })
@@ -426,13 +428,14 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
     } finally {
       setIsPersisting(false)
     }
-  }, [rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
+  }, [editorSource, rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
 
   const handlePinToPanel = React.useCallback(async () => {
-    if (!rawHtml || !interactiveUi?.onPinToPanel || isPersisting) return
+    const htmlToPin = editorSource || rawHtml
+    if (!htmlToPin || !interactiveUi?.onPinToPanel || isPersisting) return
     setIsPersisting(true)
     try {
-      const standalone = buildStandaloneExportHtml(rawHtml, {
+      const standalone = buildStandaloneExportHtml(htmlToPin, {
         title: widgetTitle,
         theme: readHostThemeSnapshot(),
       })
@@ -448,7 +451,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
     } finally {
       setIsPersisting(false)
     }
-  }, [rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
+  }, [editorSource, rawHtml, interactiveUi, isPersisting, widgetTitle, savedPageSlug, flashFeedback, t])
 
   const fallback = <CodeBlock code={code} language="html" mode="full" className={className} />
 
@@ -470,7 +473,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
             <div
               role="group"
               aria-label="画布版本历史"
-              className="mr-1 inline-flex items-center rounded-md border border-subtle bg-surface-paper/70 p-0.5"
+              className="mr-1 inline-flex items-center rounded-md border border-subtle bg-paper/70 p-0.5"
             >
               {versionEntries.map((v) => {
                 const isActive = v.version === activeVersionNumber
@@ -509,7 +512,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
           {!isStreaming && rawHtml && (
             <>
               {!showSource && (
-                <div className="mr-1 inline-flex items-center rounded-md border border-subtle bg-surface-paper/70 p-0.5">
+                <div className="mr-1 inline-flex items-center rounded-md border border-subtle bg-paper/70 p-0.5">
                   <button
                     type="button"
                     aria-label="桌面视口 (100%)"
@@ -614,9 +617,9 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
             <CodeBlock code={editorSource || code} language="html" mode="minimal" className="border-0 rounded-none" />
           </div>
         ) : viewMode === 'split' && inlineSrcDoc ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-subtle bg-surface-paper">
+          <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-subtle bg-paper">
             <div className="flex flex-col min-h-[340px] max-h-[560px]">
-              <div className="shrink-0 flex items-center justify-between border-b border-subtle bg-surface-sunken/40 px-3 py-1 text-[11px] text-tertiary">
+              <div className="shrink-0 flex items-center justify-between border-b border-subtle bg-sunken/40 px-3 py-1 text-[11px] text-tertiary">
                 <span>实时编辑 HTML / CSS / JS（自动热更新右侧预览）</span>
                 <span className="font-mono">{editorSource.length} chars</span>
               </div>
@@ -637,7 +640,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
                     })
                   }
                 }}
-                className="flex-1 w-full resize-none bg-surface-paper p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none"
+                className="flex-1 w-full resize-none bg-paper p-3 font-mono text-[12px] leading-relaxed text-foreground outline-none"
               />
             </div>
             <div className="min-h-[340px] max-h-[560px] overflow-auto bg-paper">
@@ -659,7 +662,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
         ) : error ? (
           <PreviewBlockError>{error}</PreviewBlockError>
         ) : inlineSrcDoc ? (
-          <div className="relative w-full bg-surface-sunken/30">
+          <div className="relative w-full bg-sunken/30">
             {inspectActive && (
               <div className="flex items-center justify-between gap-2 border-b border-accent/30 bg-accent-tint/50 px-3 py-1.5 text-[11.5px] text-accent">
                 <span>拾取模式已开启：请在画布中直接点击你想修改的任意按钮、卡片或文字</span>
@@ -693,7 +696,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
               <div className="border-t border-accent/30 bg-accent-tint/35 px-3 py-2 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent-foreground">
+                    <span className="shrink-0 rounded bg-accent-solid px-1.5 py-0.5 font-mono text-[10px] font-semibold text-on-accent">
                       &lt;{pickedElement.tag}&gt;
                     </span>
                     <span className="truncate font-mono text-secondary" title={pickedElement.selector}>
@@ -727,13 +730,13 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
                       }
                     }}
                     placeholder="输入对这个元素的修改意见（如：改成玻璃拟态、字号大一号、换暖色调）…"
-                    className="flex-1 min-w-0 rounded-md border border-subtle bg-surface-paper px-2.5 py-1 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
+                    className="flex-1 min-w-0 rounded-md border border-subtle bg-paper px-2.5 py-1 text-[12px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary"
                   />
                   <button
                     type="button"
                     disabled={!inspectInstruction.trim()}
                     onClick={handleSendPickedEdit}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent px-2.5 text-[11.5px] font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-45 cursor-pointer"
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-accent-solid px-2.5 text-[11.5px] font-semibold text-on-accent hover:opacity-90 disabled:opacity-45 cursor-pointer"
                   >
                     <Send className="size-3" />
                     <span>精准修改</span>
@@ -752,7 +755,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
       <PreviewOverlay
         isOpen={isFullscreen}
         onClose={() => setIsFullscreen(false)}
-        theme={themeMode}
+        theme={effectiveThemeMode}
         typeBadge={{
           icon: Sparkles,
           label: t('preview.interactiveUi', '交互视图'),
@@ -783,7 +786,7 @@ export function MarkdownInteractiveUiBlock({ code, className }: MarkdownInteract
               icon={<Download />}
               onClick={handleExportHtml}
             />
-            <CopyButton content={rawHtml || code} />
+            <CopyButton content={editorSource || rawHtml || code} />
           </div>
         }
       >
