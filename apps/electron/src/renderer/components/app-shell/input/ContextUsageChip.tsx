@@ -1,10 +1,17 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Minimize2, Sparkles, Zap } from 'lucide-react'
+import { BarChart3, Brain, Minimize2, Sparkles, Zap } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 import { formatTokenCount } from './model-picker-helpers'
 import type { getContextDisplay, getContextDisplayLabels } from './context-display'
+
+export interface ContextXRayBreakdown {
+  userTokens: number
+  assistantTokens: number
+  toolTokens: number
+  otherTokens: number
+}
 
 export interface ContextUsageChipProps {
   display: ReturnType<typeof getContextDisplay>
@@ -13,8 +20,14 @@ export interface ContextUsageChipProps {
   isCompacting?: boolean
   /** Show the ring meter next to the percent */
   showMeter?: boolean
-  /** Manual /compact fallback tucked quietly inside the popover footer */
-  onCompact?: () => void
+  /** Optional X-Ray token breakdown by category */
+  breakdown?: ContextXRayBreakdown | null
+  /** Manual /compact trigger (optionally with a focus instruction) */
+  onCompact?: (focus?: string) => void
+  /** Open the Layered Memory Center modal */
+  onOpenMemory?: () => void
+  /** Open the Usage/Cost & Visual Hooks Studio modal */
+  onOpenTelemetry?: () => void
   /** Popover anchor side (defaults to 'bottom' for ChatHeader placement) */
   side?: 'top' | 'bottom'
   align?: 'start' | 'center' | 'end'
@@ -62,13 +75,17 @@ export function ContextUsageChip({
   isProcessing,
   isCompacting = false,
   showMeter = true,
+  breakdown,
   onCompact,
+  onOpenMemory,
+  onOpenTelemetry,
   side = 'bottom',
   align = 'end',
   className,
 }: ContextUsageChipProps) {
   const { t } = useTranslation()
   const [open, setOpen] = React.useState(false)
+  const [compactFocus, setCompactFocus] = React.useState('')
 
   if (display.percent === null || display.isStale) return null
 
@@ -79,10 +96,16 @@ export function ContextUsageChip({
   const hasCacheHit = display.cacheHitPercent !== null && display.cacheReadTokens !== null
   const canManualCompact = Boolean(onCompact && display.canCompact && !isProcessing && !isCompacting)
 
+  const breakdownTotal = breakdown
+    ? Math.max(1, breakdown.userTokens + breakdown.assistantTokens + breakdown.toolTokens + breakdown.otherTokens)
+    : 0
+
   const handleManualCompact = () => {
     if (!canManualCompact || !onCompact) return
+    const focus = compactFocus.trim()
+    setCompactFocus('')
     setOpen(false)
-    onCompact()
+    onCompact(focus || undefined)
   }
 
   return (
@@ -204,32 +227,149 @@ export function ContextUsageChip({
           </div>
         )}
 
-        {/* Quiet Manual Fallback Footer */}
-        {onCompact && display.canCompact && (
-          <div className="border-t border-subtle px-2 py-1.5 bg-foreground/[0.015]">
-            <button
-              type="button"
-              disabled={!canManualCompact}
-              onClick={handleManualCompact}
-              className={cn(
-                'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors duration-micro',
-                canManualCompact
-                  ? 'text-tertiary hover:bg-fill-hover hover:text-foreground cursor-pointer'
-                  : 'text-tertiary/50 cursor-not-allowed',
+        {/* Context X-Ray: Estimated Token Breakdown by Category */}
+        {breakdown && breakdownTotal > 1 && (
+          <div className="border-t border-subtle px-3.5 py-2.5 space-y-2">
+            <div className="flex items-center justify-between text-[11px] font-medium text-tertiary uppercase tracking-wider">
+              <span>Context X-Ray 分项解剖</span>
+            </div>
+            <div className="flex h-2 w-full overflow-hidden rounded-full bg-foreground/[0.06]">
+              {breakdown.userTokens > 0 && (
+                <div
+                  title={`用户指令: ~${formatTokenCount(breakdown.userTokens)}`}
+                  className="h-full bg-sky-500/80"
+                  style={{ width: `${(breakdown.userTokens / breakdownTotal) * 100}%` }}
+                />
               )}
-            >
-              <span className="inline-flex items-center gap-1.5">
-                <Minimize2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {isProcessing || isCompacting
-                    ? t('chat.contextUsage.waitToCompact')
-                    : t('chat.contextUsage.manualCompact', '手动立即压缩')}
+              {breakdown.assistantTokens > 0 && (
+                <div
+                  title={`助手回复: ~${formatTokenCount(breakdown.assistantTokens)}`}
+                  className="h-full bg-accent-solid/85"
+                  style={{ width: `${(breakdown.assistantTokens / breakdownTotal) * 100}%` }}
+                />
+              )}
+              {breakdown.toolTokens > 0 && (
+                <div
+                  title={`工具输出: ~${formatTokenCount(breakdown.toolTokens)}`}
+                  className="h-full bg-amber-500/80"
+                  style={{ width: `${(breakdown.toolTokens / breakdownTotal) * 100}%` }}
+                />
+              )}
+              {breakdown.otherTokens > 0 && (
+                <div
+                  title={`系统/记忆/缓存开销: ~${formatTokenCount(breakdown.otherTokens)}`}
+                  className="h-full bg-zinc-400/60"
+                  style={{ width: `${(breakdown.otherTokens / breakdownTotal) * 100}%` }}
+                />
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-secondary">
+                  <span className="size-1.5 rounded-full bg-sky-500/80" />用户
                 </span>
-              </span>
-              <span className="font-mono text-[10.5px] text-tertiary/70">/compact</span>
-            </button>
+                <span className="font-mono tabular-nums text-tertiary">{formatTokenCount(breakdown.userTokens)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-secondary">
+                  <span className="size-1.5 rounded-full bg-accent-solid/85" />回复
+                </span>
+                <span className="font-mono tabular-nums text-tertiary">{formatTokenCount(breakdown.assistantTokens)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-secondary">
+                  <span className="size-1.5 rounded-full bg-amber-500/80" />工具输出
+                </span>
+                <span className="font-mono tabular-nums text-tertiary">{formatTokenCount(breakdown.toolTokens)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-secondary">
+                  <span className="size-1.5 rounded-full bg-zinc-400/60" />系统/记忆
+                </span>
+                <span className="font-mono tabular-nums text-tertiary">{formatTokenCount(breakdown.otherTokens)}</span>
+              </div>
+            </div>
           </div>
         )}
+
+        {/* Quiet Manual Fallback Footer + Focused /compact + Memory + Telemetry */}
+        {(onCompact && display.canCompact) || onOpenMemory || onOpenTelemetry ? (
+          <div className="border-t border-subtle px-2.5 py-2 bg-foreground/[0.015] space-y-1.5">
+            {onCompact && display.canCompact && (
+              <>
+                <input
+                  type="text"
+                  disabled={!canManualCompact}
+                  value={compactFocus}
+                  onChange={(e) => setCompactFocus(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleManualCompact()
+                    }
+                  }}
+                  placeholder="压缩保留重点（可选，如：保留 API 契约）"
+                  className="w-full rounded-md border border-subtle bg-surface-paper px-2 py-1 text-[11.5px] text-foreground outline-none focus:border-accent/60 placeholder:text-tertiary disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  disabled={!canManualCompact}
+                  onClick={handleManualCompact}
+                  className={cn(
+                    'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[12px] transition-colors duration-micro',
+                    canManualCompact
+                      ? 'text-secondary hover:bg-fill-hover hover:text-foreground cursor-pointer'
+                      : 'text-tertiary/50 cursor-not-allowed',
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Minimize2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isProcessing || isCompacting
+                        ? t('chat.contextUsage.waitToCompact')
+                        : compactFocus.trim()
+                          ? '按重点定向压缩'
+                          : t('chat.contextUsage.manualCompact', '手动立即压缩')}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[10.5px] text-tertiary/70">/compact</span>
+                </button>
+              </>
+            )}
+            {onOpenMemory && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenMemory()
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[12px] text-secondary hover:bg-fill-hover hover:text-foreground transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Brain className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                  <span>打开分层记忆中心 (Memory)</span>
+                </span>
+                <span className="text-[10.5px] text-tertiary">/memory</span>
+              </button>
+            )}
+            {onOpenTelemetry && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenTelemetry()
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-[12px] text-secondary hover:bg-fill-hover hover:text-foreground transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <BarChart3 className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+                  <span>用量仪表盘 & Hooks 工作室</span>
+                </span>
+                <span className="text-[10.5px] text-tertiary">/cost</span>
+              </button>
+            )}
+          </div>
+        ) : null}
       </PopoverContent>
     </Popover>
   )

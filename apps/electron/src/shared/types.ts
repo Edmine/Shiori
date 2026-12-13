@@ -685,10 +685,68 @@ export interface ElectronAPI {
     filePath: string,
     options?: import('@craft-agent/shared/protocol').GitFileDiffOptions,
   ): Promise<import('@craft-agent/shared/protocol').GitFileDiffPayload>
+  /** Stage specific files or all working-tree changes */
+  stageGitFiles(dirPath: string, paths: string[] | 'all'): Promise<import('@craft-agent/shared/protocol').GitActionResult>
+  /** Unstage specific files or all staged changes */
+  unstageGitFiles(dirPath: string, paths: string[] | 'all'): Promise<import('@craft-agent/shared/protocol').GitActionResult>
+  /** Discard working-tree changes for a file (or remove an untracked file) */
+  discardGitFile(
+    dirPath: string,
+    filePath: string,
+    status?: import('@craft-agent/shared/protocol').GitFileChangeStatus,
+  ): Promise<import('@craft-agent/shared/protocol').GitActionResult>
+  /** Commit staged (or all) changes */
+  commitGitChanges(
+    dirPath: string,
+    message: string,
+    stageAll?: boolean,
+  ): Promise<import('@craft-agent/shared/protocol').GitCommitResult>
   /** Coding mode worktree picker: local repos (workspace folder + these recent folders) and `gh repo list` */
   listCodingRepos(workspaceId: string, recentDirs: string[], options?: { refreshGitHub?: boolean }): Promise<import('@craft-agent/shared/protocol').RepoListing>
   /** Creates a new session's worktree (cloning a GitHub-only repo first); rejects with git's reason */
   createCodingWorktree(workspaceId: string, request: import('@craft-agent/shared/protocol').CreateWorktreeRequest, recentDirs: string[]): Promise<import('@craft-agent/shared/protocol').CreateWorktreeResult>
+
+  // Checkpoints & Rewind
+  listCheckpoints(sessionId: string): Promise<import('@craft-agent/shared/protocol').SessionCheckpoint[]>
+  createManualCheckpoint(sessionId: string, label?: string): Promise<import('@craft-agent/shared/protocol').SessionCheckpoint>
+  previewRewind(sessionId: string, checkpointId: string): Promise<import('@craft-agent/shared/protocol').RewindPreviewResult>
+  rewindToCheckpoint(
+    sessionId: string,
+    checkpointId: string,
+    mode: import('@craft-agent/shared/protocol').RewindMode,
+  ): Promise<import('@craft-agent/shared/protocol').RewindResult>
+
+  // Integrated Terminal
+  createTerminal(options?: {
+    cwd?: string
+    shell?: import('@craft-agent/shared/protocol').TerminalShellKind
+    title?: string
+  }): Promise<import('@craft-agent/shared/protocol').TerminalSessionInfo>
+  writeTerminal(terminalId: string, data: string): Promise<{ ok: boolean; error?: string }>
+  interruptTerminal(terminalId: string): Promise<{ ok: boolean; error?: string }>
+  killTerminal(terminalId: string): Promise<{ ok: boolean }>
+  listTerminals(): Promise<import('@craft-agent/shared/protocol').TerminalSessionInfo[]>
+  getTerminalBuffer(terminalId: string): Promise<string>
+  onTerminalOutput(callback: (chunk: import('@craft-agent/shared/protocol').TerminalOutputChunk) => void): () => void
+  onTerminalExit(callback: (payload: import('@craft-agent/shared/protocol').TerminalExitPayload) => void): () => void
+
+  // Memory Center
+  getMemorySnapshot(workspaceId: string, projectId?: string | null): Promise<import('@craft-agent/shared/protocol').MemorySnapshot>
+  saveProjectMemory(workspaceId: string, memoryPath: string, content: string): Promise<{ ok: boolean; error?: string }>
+  appendProjectMemory(workspaceId: string, projectSlug: string | null, heading: string, note: string): Promise<{ ok: boolean; error?: string }>
+  saveUserMemory(profile: import('@craft-agent/shared/protocol').UserMemoryProfile): Promise<{ ok: boolean }>
+
+  // Usage, Cost & Hooks Studio
+  getTelemetrySummary(workspaceId?: string): Promise<import('@craft-agent/shared/protocol').WorkspaceTelemetrySummary>
+  createAutomationHook(
+    workspaceId: string,
+    input: import('@craft-agent/shared/protocol').CreateAutomationHookInput,
+  ): Promise<import('@craft-agent/shared/protocol').CreateAutomationHookResult>
+
+  // Project Explorer
+  listProjectTree(rootDir: string, relDir?: string): Promise<import('@craft-agent/shared/protocol').ProjectTreeEntry[]>
+  readProjectFile(rootDir: string, relativePath: string): Promise<import('@craft-agent/shared/protocol').ProjectFilePreview>
+  getProjectScripts(rootDir: string): Promise<import('@craft-agent/shared/protocol').ProjectScriptsResult>
 
   // PR watcher (Coding mode): subscribe per session, then receive pushes; see protocol/pr-watch.ts
   prWatchSubscribe(sessionId: string): Promise<{ subscriptionId: string | null; state: import('@craft-agent/shared/protocol').PrWatchSessionState }>

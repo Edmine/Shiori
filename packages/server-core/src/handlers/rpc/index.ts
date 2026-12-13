@@ -3,10 +3,12 @@ import type { HandlerDeps } from '../handler-deps'
 
 import { registerAuthHandlers } from './auth'
 import { registerAutomationsHandlers } from './automations'
+import { registerCheckpointsHandlers } from './checkpoints'
 import { registerDecisionsHandlers } from './decisions'
 import { registerFilesHandlers } from './files'
 import { registerLabelsHandlers } from './labels'
 import { registerLlmConnectionsHandlers } from './llm-connections'
+import { registerMemoryHandlers } from './memory'
 import { registerOAuthHandlers } from './oauth'
 import { registerResourcesHandlers } from './resources'
 import { registerOnboardingHandlers } from './onboarding'
@@ -26,6 +28,8 @@ import { registerSourcesHandlers } from './sources'
 import { registerStatusesHandlers } from './statuses'
 import { registerSystemCoreHandlers } from './system'
 import { registerTasksHandlers } from './tasks'
+import { cleanupTerminalsForClient, registerTerminalHandlers } from './terminal'
+import { registerTelemetryHandlers } from './telemetry'
 import { registerTransferHandlers } from './transfer'
 import { registerWorkspaceCoreHandlers } from './workspace'
 import { registerMessagingHandlers } from './messaging'
@@ -37,10 +41,12 @@ export function registerCoreRpcHandlers(
 ): void {
   registerAuthHandlers(server, deps)
   registerAutomationsHandlers(server, deps)
+  registerCheckpointsHandlers(server, deps)
   registerDecisionsHandlers(server, deps)
   registerFilesHandlers(server, deps)
   registerLabelsHandlers(server, deps)
   registerLlmConnectionsHandlers(server, deps)
+  registerMemoryHandlers(server)
   registerOAuthHandlers(server, deps)
   registerOnboardingHandlers(server, deps)
   registerResourcesHandlers(server, deps)
@@ -56,6 +62,8 @@ export function registerCoreRpcHandlers(
   registerStatusesHandlers(server, deps)
   registerSystemCoreHandlers(server, deps)
   registerTasksHandlers(server, deps)
+  registerTerminalHandlers(server)
+  registerTelemetryHandlers(server, deps)
   registerTransferHandlers(server)
   registerWorkspaceCoreHandlers(server, deps)
   registerMessagingHandlers(server, deps)
@@ -65,4 +73,5 @@ export function registerCoreRpcHandlers(
 export function cleanupRpcClientResources(clientId: string): void {
   cleanupSessionFileWatchForClient(clientId)
   cleanupPrWatchForClient(clientId)
+  cleanupTerminalsForClient(clientId)
 }

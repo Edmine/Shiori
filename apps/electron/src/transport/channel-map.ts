@@ -361,8 +361,42 @@ export const CHANNEL_MAP = {
   getGitBranch: invoke(RPC_CHANNELS.git.GET_BRANCH),
   getGitStatus: invoke(RPC_CHANNELS.git.GET_STATUS),
   getGitFileDiff: invoke(RPC_CHANNELS.git.GET_FILE_DIFF),
+  stageGitFiles: invoke(RPC_CHANNELS.git.STAGE_FILES),
+  unstageGitFiles: invoke(RPC_CHANNELS.git.UNSTAGE_FILES),
+  discardGitFile: invoke(RPC_CHANNELS.git.DISCARD_FILE),
+  commitGitChanges: invoke(RPC_CHANNELS.git.COMMIT),
   listCodingRepos: invoke(RPC_CHANNELS.git.LIST_REPOS),
   createCodingWorktree: invoke(RPC_CHANNELS.git.CREATE_WORKTREE),
+
+  // Checkpoints & Rewind
+  listCheckpoints: invoke(RPC_CHANNELS.checkpoints.LIST),
+  createManualCheckpoint: invoke(RPC_CHANNELS.checkpoints.CREATE_MANUAL),
+  previewRewind: invoke(RPC_CHANNELS.checkpoints.PREVIEW_REWIND),
+  rewindToCheckpoint: invoke(RPC_CHANNELS.checkpoints.REWIND),
+
+  // Integrated Terminal
+  createTerminal: invoke(RPC_CHANNELS.terminal.CREATE),
+  writeTerminal: invoke(RPC_CHANNELS.terminal.WRITE),
+  interruptTerminal: invoke(RPC_CHANNELS.terminal.INTERRUPT),
+  killTerminal: invoke(RPC_CHANNELS.terminal.KILL),
+  listTerminals: invoke(RPC_CHANNELS.terminal.LIST),
+  getTerminalBuffer: invoke(RPC_CHANNELS.terminal.GET_BUFFER),
+  onTerminalOutput: listener(RPC_CHANNELS.terminal.OUTPUT),
+  onTerminalExit: listener(RPC_CHANNELS.terminal.EXIT),
+
+  // Memory Center
+  getMemorySnapshot: invoke(RPC_CHANNELS.memory.GET),
+  saveProjectMemory: invoke(RPC_CHANNELS.memory.SAVE_PROJECT),
+  appendProjectMemory: invoke(RPC_CHANNELS.memory.APPEND_PROJECT),
+  saveUserMemory: invoke(RPC_CHANNELS.memory.SAVE_USER),
+
+  // Usage & Cost Telemetry
+  getTelemetrySummary: invoke(RPC_CHANNELS.telemetry.GET_SUMMARY),
+
+  // Project Explorer
+  listProjectTree: invoke(RPC_CHANNELS.fs.LIST_PROJECT_TREE),
+  readProjectFile: invoke(RPC_CHANNELS.fs.READ_PROJECT_FILE),
+  getProjectScripts: invoke(RPC_CHANNELS.fs.GET_PROJECT_SCRIPTS),
 
   // PR watcher (Coding mode chat-header chip)
   prWatchSubscribe: invoke(RPC_CHANNELS.prWatch.SUBSCRIBE),
@@ -460,6 +494,7 @@ export const CHANNEL_MAP = {
 
   // Automations
   getAutomations: invoke(RPC_CHANNELS.automations.GET),
+  createAutomationHook: invoke(RPC_CHANNELS.automations.CREATE),
   testAutomation: invoke(RPC_CHANNELS.automations.TEST),
   setAutomationEnabled: invoke(RPC_CHANNELS.automations.SET_ENABLED),
   duplicateAutomation: invoke(RPC_CHANNELS.automations.DUPLICATE),

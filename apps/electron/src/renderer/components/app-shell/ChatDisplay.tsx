@@ -30,6 +30,7 @@ import {
   type FileOpenHandler,
   RunCommandProvider,
   InteractiveUiProvider,
+  extractInteractiveUiVersions,
   formatInteractiveUiActionMessage,
   type InteractiveUiActionPayload,
   type InteractiveUiPersistPayload,
@@ -262,6 +263,8 @@ interface ChatDisplayProps {
   emptyStateLabel?: string
   /** When true, the session's locked connection has been removed - disables send and shows unavailable state */
   connectionUnavailable?: boolean
+  /** Open Checkpoint & Rewind timeline, optionally focused on a specific user message */
+  onOpenRewind?: (userMessageId?: string) => void
 }
 
 import {
@@ -353,6 +356,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   emptyStateLabel,
   // Connection unavailable
   connectionUnavailable = false,
+  onOpenRewind,
 }, ref) {
   const { t } = useTranslation()
 
@@ -945,9 +949,15 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     }
   }, [session, t])
 
+  const interactiveUiVersions = useMemo(
+    () => (session?.messages ? extractInteractiveUiVersions(session.messages) : undefined),
+    [session?.messages],
+  )
+
   const interactiveUiContextValue = useMemo(() => {
     if (!session) return null
     return {
+      versionsByTitle: interactiveUiVersions,
       onAction: (payload: InteractiveUiActionPayload) => {
         const message = formatInteractiveUiActionMessage(payload)
         if (message) {
@@ -974,7 +984,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
         return saved
       },
     }
-  }, [session, onSendMessage, persistWidgetAsPage, navigate, t])
+  }, [session, interactiveUiVersions, onSendMessage, persistWidgetAsPage, navigate, t])
 
   // New-chat starter prompts (design spec §7.8): use custom starters from workspace config when
   // defined (capped at 3), otherwise fall back to source-based auto-generation.
@@ -1654,6 +1664,14 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
                     // Assistant turns - render with TurnCard (buffered streaming)
                     const assistantUiKey = getAssistantTurnUiKey(turn, index)
+                    let precedingUserMessageId: string | undefined
+                    for (let j = index - 1; j >= 0; j -= 1) {
+                      const prev = turns[j]
+                      if (prev?.type === 'user') {
+                        precedingUserMessageId = prev.message.id
+                        break
+                      }
+                    }
                     return (
                       <TurnFrame
                         key={turnKey}
@@ -1683,6 +1701,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         compactMode={compactMode}
                         sendMessageKey={sendMessageKey}
                         openAnnotationRequest={openAnnotationRequest}
+                        onRewind={onOpenRewind && precedingUserMessageId ? () => onOpenRewind(precedingUserMessageId) : undefined}
                         onBranch={session?.supportsBranching ? async (messageId: string, options?: { newPanel?: boolean }) => {
                           if (!session) return
                           try {

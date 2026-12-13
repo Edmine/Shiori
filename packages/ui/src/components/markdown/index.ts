@@ -13,6 +13,11 @@ export {
   type InteractiveUiPersistPayload,
   type InteractiveUiContextValue,
 } from './InteractiveUiContext'
+export {
+  extractInteractiveUiVersions,
+  normalizeInteractiveUiVersionKey,
+  type InteractiveUiVersionEntry,
+} from './interactive-ui-helpers'
 export { MarkdownInteractiveUiBlock, type MarkdownInteractiveUiBlockProps } from './MarkdownInteractiveUiBlock'
 export { shellCommandFromBlock, consoleSnippetCommand } from './shell-command'
 export { preprocessLinks, detectLinks, hasLinks } from './linkify'

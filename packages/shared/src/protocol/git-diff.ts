@@ -53,3 +53,15 @@ export interface GitFileDiffPayload {
   tooLarge?: boolean
   error?: string
 }
+
+export interface GitActionResult {
+  ok: boolean
+  error?: string
+}
+
+export interface GitCommitResult {
+  ok: boolean
+  commitHash?: string
+  summary?: string
+  error?: string
+}

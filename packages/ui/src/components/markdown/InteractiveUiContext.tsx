@@ -1,4 +1,5 @@
 import * as React from 'react'
+import type { InteractiveUiVersionEntry } from './interactive-ui-helpers'
 
 export interface InteractiveUiActionPayload {
   /** Primary human-readable message or instruction to send to the active session */
@@ -27,6 +28,8 @@ export interface InteractiveUiContextValue {
   onSaveAsPage?: (payload: InteractiveUiPersistPayload) => Promise<{ slug: string; name: string } | null>
   /** Persist (or reuse) this interactive widget as a Page and pin it in a side split panel */
   onPinToPanel?: (payload: InteractiveUiPersistPayload) => Promise<{ slug: string; name: string } | null>
+  /** Session-wide version timeline grouped by normalized widget title */
+  versionsByTitle?: Map<string, InteractiveUiVersionEntry[]>
   /** True while the enclosing assistant turn is still streaming */
   isStreaming?: boolean
 }

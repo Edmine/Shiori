@@ -295,6 +295,9 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   // fs — workspace filesystem
   RPC_CHANNELS.fs.SEARCH,
   RPC_CHANNELS.fs.LIST_DIRECTORY,
+  RPC_CHANNELS.fs.LIST_PROJECT_TREE,
+  RPC_CHANNELS.fs.READ_PROJECT_FILE,
+  RPC_CHANNELS.fs.GET_PROJECT_SCRIPTS,
 
   // credentials — remote server's credential state
   RPC_CHANNELS.credentials.HEALTH_CHECK,
@@ -402,6 +405,7 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   // skills — skill content per-workspace (not openEditor/openFinder which are local OS)
   RPC_CHANNELS.skills.GET,
   RPC_CHANNELS.skills.GET_FILES,
+  RPC_CHANNELS.skills.CREATE,
   RPC_CHANNELS.skills.DELETE,
   RPC_CHANNELS.skills.CHANGED,
 
@@ -428,6 +432,7 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
 
   // automations — workspace automations
   RPC_CHANNELS.automations.GET,
+  RPC_CHANNELS.automations.CREATE,
   RPC_CHANNELS.automations.TEST,
   RPC_CHANNELS.automations.SET_ENABLED,
   RPC_CHANNELS.automations.DUPLICATE,
@@ -483,6 +488,10 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   RPC_CHANNELS.git.GET_BRANCH,
   RPC_CHANNELS.git.GET_STATUS,
   RPC_CHANNELS.git.GET_FILE_DIFF,
+  RPC_CHANNELS.git.STAGE_FILES,
+  RPC_CHANNELS.git.UNSTAGE_FILES,
+  RPC_CHANNELS.git.DISCARD_FILE,
+  RPC_CHANNELS.git.COMMIT,
   RPC_CHANNELS.git.LIST_REPOS,
   RPC_CHANNELS.git.CREATE_WORKTREE,
 
@@ -496,6 +505,31 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   RPC_CHANNELS.prWatch.SET_AUTO_MERGE,
   RPC_CHANNELS.prWatch.SET_AUTO_FIX,
   RPC_CHANNELS.prWatch.CHANGED,
+
+  // checkpoints — per-session code + chat timeline snapshots
+  RPC_CHANNELS.checkpoints.LIST,
+  RPC_CHANNELS.checkpoints.CREATE_MANUAL,
+  RPC_CHANNELS.checkpoints.PREVIEW_REWIND,
+  RPC_CHANNELS.checkpoints.REWIND,
+
+  // terminal — integrated interactive shell on workspace server
+  RPC_CHANNELS.terminal.CREATE,
+  RPC_CHANNELS.terminal.WRITE,
+  RPC_CHANNELS.terminal.INTERRUPT,
+  RPC_CHANNELS.terminal.KILL,
+  RPC_CHANNELS.terminal.LIST,
+  RPC_CHANNELS.terminal.GET_BUFFER,
+  RPC_CHANNELS.terminal.OUTPUT,
+  RPC_CHANNELS.terminal.EXIT,
+
+  // memory — user preferences & project MEMORY.md center
+  RPC_CHANNELS.memory.GET,
+  RPC_CHANNELS.memory.SAVE_PROJECT,
+  RPC_CHANNELS.memory.APPEND_PROJECT,
+  RPC_CHANNELS.memory.SAVE_USER,
+
+  // telemetry — workspace token/cost/cache analytics
+  RPC_CHANNELS.telemetry.GET_SUMMARY,
 
   // resources — workspace resource export/import
   RPC_CHANNELS.resources.EXPORT,

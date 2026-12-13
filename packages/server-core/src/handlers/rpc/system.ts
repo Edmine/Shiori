@@ -10,7 +10,14 @@ import { validateFilePath, getWorkspaceAllowedDirs } from '@craft-agent/server-c
 import type { RpcServer } from '@craft-agent/server-core/transport'
 import type { HandlerDeps } from '../handler-deps'
 import { runGit } from '../../services/git'
-import { getGitStatusSummary, getGitFileDiff } from '../../services/git-diff'
+import {
+  getGitStatusSummary,
+  getGitFileDiff,
+  stageGitFiles,
+  unstageGitFiles,
+  discardGitFile,
+  commitGitChanges,
+} from '../../services/git-diff'
 import type { GitFileDiffOptions } from '@craft-agent/shared/protocol'
 import {
   requestClientOpenExternal,
@@ -196,6 +203,25 @@ export function registerSystemCoreHandlers(server: RpcServer, deps: HandlerDeps)
 
   server.handle(RPC_CHANNELS.git.GET_FILE_DIFF, async (_ctx, dirPath: string, filePath: string, options?: GitFileDiffOptions) => {
     return getGitFileDiff(dirPath, filePath, options)
+  })
+
+  server.handle(RPC_CHANNELS.git.STAGE_FILES, async (_ctx, dirPath: string, paths: string[] | 'all') => {
+    return stageGitFiles(dirPath, paths)
+  })
+
+  server.handle(RPC_CHANNELS.git.UNSTAGE_FILES, async (_ctx, dirPath: string, paths: string[] | 'all') => {
+    return unstageGitFiles(dirPath, paths)
+  })
+
+  server.handle(
+    RPC_CHANNELS.git.DISCARD_FILE,
+    async (_ctx, dirPath: string, filePath: string, status?: import('@craft-agent/shared/protocol').GitFileChangeStatus) => {
+      return discardGitFile(dirPath, filePath, status)
+    },
+  )
+
+  server.handle(RPC_CHANNELS.git.COMMIT, async (_ctx, dirPath: string, message: string, stageAll?: boolean) => {
+    return commitGitChanges(dirPath, message, stageAll)
   })
 
   // Git Bash detection and configuration (Windows only)

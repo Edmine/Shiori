@@ -26,6 +26,10 @@ import type {
   StopBackgroundTaskResult,
   BoundPr,
   PrMonitorState,
+  SessionCheckpoint,
+  RewindMode,
+  RewindPreviewResult,
+  RewindResult,
 } from '@craft-agent/shared/protocol'
 import type { SessionBundle, DispatchMode } from '@craft-agent/shared/sessions'
 import type { EventSink } from '../transport'
@@ -334,6 +338,15 @@ export interface ISessionManager {
   setAutomationBinder?(
     fn: (input: { workspaceId: string; sessionId: string; topicName: string }) => Promise<void>,
   ): void
+
+  // ---------------------------------------------------------------------------
+  // Checkpoint & Rewind
+  // ---------------------------------------------------------------------------
+
+  listCheckpoints(sessionId: string): Promise<SessionCheckpoint[]>
+  createManualCheckpoint(sessionId: string, label?: string): Promise<SessionCheckpoint>
+  previewRewind(sessionId: string, checkpointId: string): Promise<RewindPreviewResult>
+  rewindToCheckpoint(sessionId: string, checkpointId: string, mode: RewindMode): Promise<RewindResult>
 }
 
 /**

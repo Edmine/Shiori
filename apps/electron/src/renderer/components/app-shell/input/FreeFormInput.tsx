@@ -6,6 +6,9 @@ import {
   Paperclip,
   ChevronUp,
   Folder,
+  ListPlus,
+  Send,
+  X,
 } from 'lucide-react'
 import { consoleSnippetCommand } from '@craft-agent/ui'
 
@@ -878,11 +881,87 @@ export function FreeFormInput({
     return active
   }, [permissionMode])
 
+  // Frontend Prompt Queue ("Queue Next Turn"): lets users stack follow-up
+  // prompts while a turn is running and auto-dispatches FIFO on completion.
+  interface QueuedPromptItem {
+    id: string
+    text: string
+  }
+  const [queuedPrompts, setQueuedPrompts] = React.useState<QueuedPromptItem[]>([])
+  const wasProcessingForQueueRef = React.useRef(isProcessing)
+
+  // Clear local prompt queue when switching sessions
+  React.useEffect(() => {
+    setQueuedPrompts([])
+  }, [sessionId])
+
+  const handleEnqueueCurrentInput = React.useCallback(() => {
+    const trimmed = input.trim()
+    if (!trimmed) return
+    setQueuedPrompts((prev) => [
+      ...prev,
+      { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: trimmed },
+    ])
+    setInput('')
+    syncToParent('')
+    toast.success('已加入下一轮待发队列', { description: trimmed.slice(0, 60) })
+  }, [input, syncToParent])
+
+  // Auto-dispatch next queued prompt as soon as current turn finishes (true -> false)
+  React.useEffect(() => {
+    const wasRunning = wasProcessingForQueueRef.current
+    wasProcessingForQueueRef.current = isProcessing
+    if (wasRunning && !isProcessing && queuedPrompts.length > 0 && !disabled && !disableSend) {
+      const [nextItem, ...rest] = queuedPrompts
+      setQueuedPrompts(rest)
+      if (nextItem) {
+        onSubmit(nextItem.text, undefined)
+      }
+    }
+  }, [isProcessing, queuedPrompts, disabled, disableSend, onSubmit])
+
   // Handle slash command selection (mode/feature commands)
   const handleSlashCommand = React.useCallback((commandId: SlashCommandId) => {
-    if (isPermissionMode(commandId)) onPermissionModeChange?.(commandId)
-    else if (commandId === 'compact' && !isProcessing) onSubmit('/compact', undefined)
-  }, [onPermissionModeChange, isProcessing, onSubmit])
+    if (isPermissionMode(commandId)) {
+      onPermissionModeChange?.(commandId)
+    } else if (commandId === 'compact' && !isProcessing) {
+      onSubmit('/compact', undefined)
+    } else if (commandId === 'review') {
+      const prompt = '请运行 `git status` 和 `git diff`，对当前仓库未提交的代码改动进行一次严谨的 Code Review（聚焦 Bug 风险、边界条件、性能安全与架构建议），标注精确文件和行号。'
+      if (isProcessing) {
+        setQueuedPrompts((prev) => [...prev, { id: `q-${Date.now()}`, text: prompt }])
+        toast.success('已将 /review 加入下一轮队列')
+      } else {
+        onSubmit(prompt, undefined)
+      }
+    } else if (commandId === 'init') {
+      const prompt = '请扫描当前工作目录的目录结构、技术栈、常用脚本与架构规范，生成或完善根目录的 `CLAUDE.md`（简洁、准确、可直接指导后续 AI 协作）。'
+      if (isProcessing) {
+        setQueuedPrompts((prev) => [...prev, { id: `q-${Date.now()}`, text: prompt }])
+        toast.success('已将 /init 加入下一轮队列')
+      } else {
+        onSubmit(prompt, undefined)
+      }
+    } else if (commandId === 'rewind') {
+      window.dispatchEvent(new CustomEvent('shiori:open-rewind', { detail: { sessionId } }))
+    } else if (commandId === 'terminal') {
+      window.dispatchEvent(new CustomEvent('shiori:toggle-terminal', { detail: { sessionId } }))
+    } else if (commandId === 'memory') {
+      window.dispatchEvent(new CustomEvent('shiori:open-memory', { detail: { sessionId } }))
+    } else if (commandId === 'cost') {
+      window.dispatchEvent(new CustomEvent('shiori:open-telemetry', { detail: { sessionId, tab: 'telemetry' } }))
+    } else if (commandId === 'hooks') {
+      window.dispatchEvent(new CustomEvent('shiori:open-telemetry', { detail: { sessionId, tab: 'hooks' } }))
+    } else if (commandId === 'prompts') {
+      window.dispatchEvent(new CustomEvent('shiori:open-prompts', { detail: { sessionId } }))
+    } else if (commandId === 'diff') {
+      window.dispatchEvent(new CustomEvent('shiori:toggle-right-panel', { detail: { tab: 'diff' } }))
+    } else if (commandId === 'export') {
+      window.dispatchEvent(new CustomEvent('shiori:export-session', { detail: { sessionId, format: 'md' } }))
+    } else if (commandId === 'export-html') {
+      window.dispatchEvent(new CustomEvent('shiori:export-session', { detail: { sessionId, format: 'html' } }))
+    }
+  }, [onPermissionModeChange, isProcessing, onSubmit, sessionId])
 
   // Handle folder selection from slash command menu
   const handleSlashFolderSelect = React.useCallback((path: string) => {
@@ -1674,6 +1753,57 @@ export function FreeFormInput({
           loadingCount={loadingCount}
         />
 
+        {/* Queued Next-Turn Prompts Strip */}
+        {queuedPrompts.length > 0 && (
+          <div className="mx-3 mt-2 mb-1 rounded-lg border border-accent/25 bg-accent-tint/30 px-2.5 py-1.5 space-y-1">
+            <div className="flex items-center justify-between text-[11px] font-medium text-accent">
+              <span className="inline-flex items-center gap-1">
+                <ListPlus className="size-3" />
+                待发队列 ({queuedPrompts.length}) · 当前轮结束后自动依次发送
+              </span>
+              <button
+                type="button"
+                onClick={() => setQueuedPrompts([])}
+                className="text-[10.5px] text-tertiary hover:text-foreground cursor-pointer"
+              >
+                清空
+              </button>
+            </div>
+            <div className="space-y-1 max-h-24 overflow-y-auto">
+              {queuedPrompts.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded border border-subtle bg-surface-paper/90 px-2 py-1 text-[11.5px]"
+                >
+                  <span className="shrink-0 font-mono text-[10px] text-tertiary">#{idx + 1}</span>
+                  <span className="flex-1 truncate text-foreground/90" title={item.text}>
+                    {item.text}
+                  </span>
+                  <button
+                    type="button"
+                    title="立即插队发送"
+                    onClick={() => {
+                      setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))
+                      onSubmit(item.text, undefined)
+                    }}
+                    className="shrink-0 text-tertiary hover:text-accent cursor-pointer"
+                  >
+                    <Send className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="移出队列"
+                    onClick={() => setQueuedPrompts((prev) => prev.filter((q) => q.id !== item.id))}
+                    className="shrink-0 text-tertiary hover:text-rose-500 cursor-pointer"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Follow-up context chips */}
         <FollowUpChips
           items={followUpItems}
@@ -1905,6 +2035,19 @@ export function FreeFormInput({
           )}
 
           </div>
+
+          {/* Queue Next Turn button when processing & user has typed a follow-up */}
+          {isProcessing && input.trim().length > 0 && !disabled && !disableSend && (
+            <button
+              type="button"
+              onClick={handleEnqueueCurrentInput}
+              title="排入下一轮队列（等当前轮结束后自动发送）"
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-accent/35 bg-accent-tint/70 px-2 text-[11.5px] font-medium text-accent hover:bg-accent-tint transition-colors cursor-pointer"
+            >
+              <ListPlus className="size-3.5" />
+              <span>排队</span>
+            </button>
+          )}
 
           {/* Send/Stop Button - Always show stop when processing */}
           <SendButton

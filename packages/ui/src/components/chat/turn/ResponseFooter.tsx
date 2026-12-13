@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, FileText, GitBranch, Maximize2 } from 'lucide-react'
+import { Check, Copy, FileText, GitBranch, History, Maximize2 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../tooltip'
 import {
@@ -57,6 +57,8 @@ export interface ResponseFooterProps {
   /** Open the fullscreen reader */
   onViewFullscreen?: () => void
   onBranch?: (options?: { newPanel?: boolean }) => void
+  /** Open Checkpoint & Rewind timeline pre-selected to this turn */
+  onRewind?: () => void
   /**
    * 'answer': quiet icon row under the answer, revealed on hover/focus of the answer.
    * 'plan': bottom bar of the plan card, always visible (it holds the Accept action).
@@ -76,6 +78,7 @@ export function ResponseFooter({
   onPopOut,
   onViewFullscreen,
   onBranch,
+  onRewind,
   variant,
   trailing,
 }: ResponseFooterProps) {
@@ -118,6 +121,15 @@ export function ResponseFooter({
         />
       )}
       {onBranch && <BranchDropdown onBranch={onBranch} />}
+      {onRewind && (
+        <TurnIconButton
+          aria-label={t('checkpoint.rewindToTurn', { defaultValue: '回滚到此轮 (Rewind)' })}
+          tooltip
+          icon={<History />}
+          onClick={onRewind}
+          className="turn-action-btn select-none"
+        />
+      )}
       {trailing && <div className="ml-auto flex shrink-0 items-center">{trailing}</div>}
     </div>
   )

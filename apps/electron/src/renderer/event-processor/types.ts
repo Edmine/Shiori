@@ -478,6 +478,15 @@ export interface MessageAnnotationsUpdatedEvent {
 }
 
 /**
+ * Full session message list replacement (e.g. after Checkpoint Rewind)
+ */
+export interface SessionMessagesReplacedEvent {
+  type: 'session_messages_replaced'
+  sessionId: string
+  messages: Message[]
+}
+
+/**
  * Session shared event - session was shared to viewer
  */
 export interface SessionSharedEvent {
@@ -586,6 +595,7 @@ export type AgentEvent =
   | WorkflowAgentCompletedEvent
   | UserMessageEvent
   | MessageAnnotationsUpdatedEvent
+  | SessionMessagesReplacedEvent
   | SessionSharedEvent
   | SessionUnsharedEvent
   | AuthRequestEvent

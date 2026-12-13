@@ -23,6 +23,21 @@ import {
 import { getLlmConnection, getLlmConnections, getDefaultLlmConnection, getDefaultThinkingLevel, resetManagedAnthropicAuthEnvVars, resolveMidStreamBehavior, getPersistedUiLanguage, resolveTitleLanguageName } from '@craft-agent/shared/config'
 import type { MidStreamBehavior } from '@craft-agent/shared/config'
 import { PrivilegedExecutionBroker } from '@craft-agent/server-core/services'
+import {
+  appendSessionCheckpoint,
+  captureGitTreeSnapshot,
+  generateCheckpointId,
+  loadSessionCheckpoints,
+  previewGitTreeRewind,
+  restoreGitTreeSnapshot,
+  saveSessionCheckpoints,
+} from '../services/checkpoints'
+import type {
+  SessionCheckpoint,
+  RewindMode,
+  RewindPreviewResult,
+  RewindResult,
+} from '@craft-agent/shared/protocol'
 import { isValidWorkingDirectory } from '../utils/path-validation'
 import { InitGate } from '@craft-agent/server-core/domain'
 import { i18n } from '@craft-agent/shared/i18n'
@@ -7023,6 +7038,12 @@ ${formatted.join('\n\n')}
     // A new turn: an auto-retry of this one already carries the earlier turn's steers.
     managed.turnSteers = []
 
+    // Capture an automatic pre-turn checkpoint (git shadow tree + message anchor)
+    // before the agent can mutate any files in this turn.
+    if (!options?.hidden && !_isAuthRetry && !activationResend) {
+      await this.captureTurnCheckpoint(managed, userMessage)
+    }
+
     // Reset auth retry flag for this new message (allows one retry per message)
     // IMPORTANT: Skip reset if this is an auth retry call - the flag is already true
     // and resetting it would allow infinite retry loops
@@ -10548,6 +10569,304 @@ ${formatted.join('\n\n')}
     const connections = getLlmConnections()
     const match = connections.find(c => c.providerType === providerType)
     return match?.slug ?? null
+  }
+
+  // ---------------------------------------------------------------------------
+  // Checkpoint & Rewind
+  // ---------------------------------------------------------------------------
+
+  private getEffectiveCheckpointDir(managed: ManagedSession): string | undefined {
+    return managed.workingDirectory || managed.workspace.rootPath
+  }
+
+  private async captureTurnCheckpoint(managed: ManagedSession, userMessage: Message): Promise<void> {
+    try {
+      const sessionPath = getSessionStoragePath(managed.workspace.rootPath, managed.id)
+      const dir = this.getEffectiveCheckpointDir(managed)
+      const gitSnap = await captureGitTreeSnapshot(dir)
+
+      const userTurnCount = managed.messages.filter(m => m.role === 'user' && !m.hidden).length
+      const idx = managed.messages.findIndex(m => m.id === userMessage.id)
+      const messageCountBefore = idx >= 0 ? idx : Math.max(0, managed.messages.length - 1)
+      const rawText = (userMessage.content || '').replace(/\s+/g, ' ').trim()
+      const label = rawText.length > 72 ? `${rawText.slice(0, 72)}…` : (rawText || `Turn ${userTurnCount}`)
+
+      const checkpoint: SessionCheckpoint = {
+        id: generateCheckpointId(),
+        sessionId: managed.id,
+        messageId: userMessage.id,
+        turnIndex: Math.max(1, userTurnCount),
+        label,
+        promptText: userMessage.content || '',
+        createdAt: Date.now(),
+        repoRoot: gitSnap?.repoRoot,
+        treeHash: gitSnap?.treeHash,
+        headCommit: gitSnap?.headCommit,
+        branch: gitSnap?.branch,
+        messageCountBefore,
+      }
+
+      await appendSessionCheckpoint(sessionPath, checkpoint)
+    } catch (error) {
+      sessionLog.warn(`Failed to capture pre-turn checkpoint for session ${managed.id}:`, error)
+    }
+  }
+
+  async listCheckpoints(sessionId: string): Promise<SessionCheckpoint[]> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) return []
+    const sessionPath = getSessionStoragePath(managed.workspace.rootPath, managed.id)
+    const checkpoints = await loadSessionCheckpoints(sessionPath)
+    // Return newest-first for timeline UX
+    return [...checkpoints].sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  async createManualCheckpoint(sessionId: string, label?: string): Promise<SessionCheckpoint> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) {
+      throw new Error(`Session ${sessionId} not found`)
+    }
+    await this.ensureMessagesLoaded(managed)
+
+    const sessionPath = getSessionStoragePath(managed.workspace.rootPath, managed.id)
+    const dir = this.getEffectiveCheckpointDir(managed)
+    const gitSnap = await captureGitTreeSnapshot(dir)
+    const userTurnCount = managed.messages.filter(m => m.role === 'user' && !m.hidden).length
+
+    const checkpoint: SessionCheckpoint = {
+      id: generateCheckpointId(),
+      sessionId: managed.id,
+      turnIndex: userTurnCount,
+      label: (label || '').trim() || `Manual snapshot (${new Date().toLocaleTimeString()})`,
+      createdAt: Date.now(),
+      repoRoot: gitSnap?.repoRoot,
+      treeHash: gitSnap?.treeHash,
+      headCommit: gitSnap?.headCommit,
+      branch: gitSnap?.branch,
+      messageCountBefore: managed.messages.length,
+      isManual: true,
+    }
+
+    await appendSessionCheckpoint(sessionPath, checkpoint)
+    return checkpoint
+  }
+
+  async previewRewind(sessionId: string, checkpointId: string): Promise<RewindPreviewResult> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) {
+      throw new Error(`Session ${sessionId} not found`)
+    }
+    await this.ensureMessagesLoaded(managed)
+
+    const sessionPath = getSessionStoragePath(managed.workspace.rootPath, managed.id)
+    const checkpoints = await loadSessionCheckpoints(sessionPath)
+    const checkpoint = checkpoints.find(c => c.id === checkpointId)
+    if (!checkpoint) {
+      throw new Error(`Checkpoint ${checkpointId} not found`)
+    }
+
+    const msgIdx = checkpoint.messageId
+      ? managed.messages.findIndex(m => m.id === checkpoint.messageId)
+      : -1
+    const canRewindChat = !checkpoint.isBackup && !checkpoint.isManual && msgIdx >= 0
+    const messagesToRemove = canRewindChat ? managed.messages.length - msgIdx : 0
+
+    let canRewindCode = Boolean(checkpoint.repoRoot && checkpoint.treeHash)
+    let files: RewindPreviewResult['files'] = []
+    let totalAdditions = 0
+    let totalDeletions = 0
+    let note: string | undefined
+
+    if (canRewindCode && checkpoint.repoRoot && checkpoint.treeHash) {
+      const diff = await previewGitTreeRewind(checkpoint.repoRoot, checkpoint.treeHash)
+      if (diff.error) {
+        canRewindCode = false
+        note = diff.error
+      } else {
+        files = diff.files
+        totalAdditions = diff.totalAdditions
+        totalDeletions = diff.totalDeletions
+      }
+    } else {
+      note = 'No Git repository snapshot recorded for this turn (chat-only rewind available).'
+    }
+
+    return {
+      checkpoint,
+      canRewindCode,
+      canRewindChat,
+      files,
+      totalAdditions,
+      totalDeletions,
+      messagesToRemove,
+      note,
+    }
+  }
+
+  async rewindToCheckpoint(
+    sessionId: string,
+    checkpointId: string,
+    mode: RewindMode,
+  ): Promise<RewindResult> {
+    const managed = this.sessions.get(sessionId)
+    if (!managed) {
+      return { ok: false, mode, filesRestored: 0, messagesRemoved: 0, error: `Session ${sessionId} not found` }
+    }
+    if (managed.isProcessing) {
+      return {
+        ok: false,
+        mode,
+        filesRestored: 0,
+        messagesRemoved: 0,
+        error: 'Cannot rewind while the agent is actively running. Stop the current turn first.',
+      }
+    }
+
+    await this.ensureMessagesLoaded(managed)
+    const sessionPath = getSessionStoragePath(managed.workspace.rootPath, managed.id)
+    const checkpoints = await loadSessionCheckpoints(sessionPath)
+    const checkpoint = checkpoints.find(c => c.id === checkpointId)
+    if (!checkpoint) {
+      return { ok: false, mode, filesRestored: 0, messagesRemoved: 0, error: `Checkpoint ${checkpointId} not found` }
+    }
+
+    let filesRestored = 0
+    let backupCheckpointId: string | undefined
+
+    // 1. Code rewind (with automatic safety backup before mutating working tree)
+    if (mode === 'code_and_chat' || mode === 'code_only') {
+      if (!checkpoint.repoRoot || !checkpoint.treeHash) {
+        return {
+          ok: false,
+          mode,
+          filesRestored: 0,
+          messagesRemoved: 0,
+          error: 'This checkpoint does not contain a Git working-tree snapshot.',
+        }
+      }
+
+      const backupSnap = await captureGitTreeSnapshot(checkpoint.repoRoot)
+      if (backupSnap) {
+        const backupCp: SessionCheckpoint = {
+          id: generateCheckpointId(),
+          sessionId: managed.id,
+          turnIndex: managed.messages.filter(m => m.role === 'user' && !m.hidden).length,
+          label: `Auto-backup before rewinding to Turn ${checkpoint.turnIndex}`,
+          createdAt: Date.now(),
+          repoRoot: backupSnap.repoRoot,
+          treeHash: backupSnap.treeHash,
+          headCommit: backupSnap.headCommit,
+          branch: backupSnap.branch,
+          messageCountBefore: managed.messages.length,
+          isBackup: true,
+        }
+        await appendSessionCheckpoint(sessionPath, backupCp)
+        backupCheckpointId = backupCp.id
+      }
+
+      const restoreRes = await restoreGitTreeSnapshot(checkpoint.repoRoot, checkpoint.treeHash)
+      if (!restoreRes.ok) {
+        return {
+          ok: false,
+          mode,
+          filesRestored: restoreRes.filesRestored,
+          messagesRemoved: 0,
+          backupCheckpointId,
+          error: restoreRes.error || 'Failed to restore files from checkpoint.',
+        }
+      }
+      filesRestored = restoreRes.filesRestored
+    }
+
+    // 2. Chat rewind (truncate messages before checkpoint.messageId & reset agent context cleanly)
+    let messagesRemoved = 0
+    let restoredPromptText: string | undefined
+
+    if (mode === 'code_and_chat' || mode === 'chat_only') {
+      if (!checkpoint.messageId) {
+        return {
+          ok: mode === 'code_and_chat',
+          mode,
+          filesRestored,
+          messagesRemoved: 0,
+          backupCheckpointId,
+          error: mode === 'chat_only' ? 'Backup/manual checkpoints only support code rewind.' : undefined,
+        }
+      }
+
+      const msgIdx = managed.messages.findIndex(m => m.id === checkpoint.messageId)
+      if (msgIdx < 0) {
+        return {
+          ok: false,
+          mode,
+          filesRestored,
+          messagesRemoved: 0,
+          backupCheckpointId,
+          error: 'Target message is no longer present in this session.',
+        }
+      }
+
+      const targetMsg = managed.messages[msgIdx]
+      restoredPromptText = checkpoint.promptText ?? targetMsg?.content
+      messagesRemoved = managed.messages.length - msgIdx
+      managed.messages = managed.messages.slice(0, msgIdx)
+      managed.messageQueue = []
+      managed.streamingText = ''
+      managed.streamingTurnId = undefined
+      managed.lastMessageAt = Date.now()
+      const lastVisible = [...managed.messages].reverse().find(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
+      managed.lastMessageRole = lastVisible?.role === 'user' || lastVisible?.role === 'assistant' ? lastVisible.role : undefined
+
+      // Reset agent runtime so the model continues strictly from the rewound history
+      await this.disposeManagedAgentRuntime(managed, 'rewind')
+      managed.sdkSessionId = undefined
+      managed.branchFromSdkSessionId = undefined
+      managed.branchFromSdkCwd = undefined
+      managed.branchFromSdkTurnId = undefined
+      managed.pendingConnectionHandoff = managed.messages.length > 0
+      if (managed.tokenUsage?.contextUsage) {
+        managed.tokenUsage = {
+          ...managed.tokenUsage,
+          contextUsage: {
+            ...managed.tokenUsage.contextUsage,
+            usedTokens: null,
+            isStale: true,
+          },
+        }
+      }
+
+      // Prune orphaned turn checkpoints whose messages were truncated (keep backups & manual snapshots)
+      const remainingIds = new Set(managed.messages.map(m => m.id))
+      const refreshedCheckpoints = await loadSessionCheckpoints(sessionPath)
+      const keptCheckpoints = refreshedCheckpoints.filter(c => {
+        if (c.isBackup || c.isManual) return true
+        if (c.id === checkpoint.id) return false
+        return !c.messageId || remainingIds.has(c.messageId)
+      })
+      await saveSessionCheckpoints(sessionPath, keptCheckpoints)
+
+      this.persistSession(managed)
+      await this.flushSession(managed.id)
+
+      this.sendEvent({
+        type: 'session_messages_replaced',
+        sessionId: managed.id,
+        messages: [...managed.messages],
+      }, managed.workspace.id)
+    }
+
+    sessionLog.info(
+      `Rewound session ${sessionId} to checkpoint ${checkpointId} (mode=${mode}, filesRestored=${filesRestored}, messagesRemoved=${messagesRemoved})`,
+    )
+
+    return {
+      ok: true,
+      mode,
+      filesRestored,
+      messagesRemoved,
+      backupCheckpointId,
+      restoredPromptText,
+    }
   }
 
   /**

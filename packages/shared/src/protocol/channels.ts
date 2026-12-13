@@ -107,6 +107,9 @@ export const RPC_CHANNELS = {
   fs: {
     SEARCH: 'fs:search',
     LIST_DIRECTORY: 'fs:listDirectory',
+    LIST_PROJECT_TREE: 'fs:listProjectTree',
+    READ_PROJECT_FILE: 'fs:readProjectFile',
+    GET_PROJECT_SCRIPTS: 'fs:getProjectScripts',
   },
   debug: {
     LOG: 'debug:log',
@@ -378,10 +381,49 @@ export const RPC_CHANNELS = {
     GET_STATUS: 'git:getStatus',
     /** Original (HEAD) vs working-tree contents for a single repo-relative file */
     GET_FILE_DIFF: 'git:getFileDiff',
+    /** Stage specific repo-relative files or all working-tree changes */
+    STAGE_FILES: 'git:stageFiles',
+    /** Unstage specific repo-relative files or all staged changes */
+    UNSTAGE_FILES: 'git:unstageFiles',
+    /** Discard working-tree modifications (or remove an untracked file) */
+    DISCARD_FILE: 'git:discardFile',
+    /** Commit staged (or all) changes with a commit message */
+    COMMIT: 'git:commit',
     /** Coding mode's worktree picker: local repos + `gh repo list` (see protocol/git-repos.ts) */
     LIST_REPOS: 'git:listRepos',
     /** Creates a worktree (cloning first for a GitHub-only repo) for a new Coding session */
     CREATE_WORKTREE: 'git:createWorktree',
+  },
+  /** Checkpoint & Rewind timeline (code + chat snapshots): see protocol/checkpoints.ts */
+  checkpoints: {
+    LIST: 'checkpoints:list',
+    CREATE_MANUAL: 'checkpoints:createManual',
+    PREVIEW_REWIND: 'checkpoints:previewRewind',
+    REWIND: 'checkpoints:rewind',
+  },
+  /** Integrated interactive terminal panel: see protocol/terminal.ts */
+  terminal: {
+    CREATE: 'terminal:create',
+    WRITE: 'terminal:write',
+    INTERRUPT: 'terminal:interrupt',
+    KILL: 'terminal:kill',
+    LIST: 'terminal:list',
+    GET_BUFFER: 'terminal:getBuffer',
+    /** Server → client push: (chunk: TerminalOutputChunk) */
+    OUTPUT: 'terminal:output',
+    /** Server → client push: (payload: TerminalExitPayload) */
+    EXIT: 'terminal:exit',
+  },
+  /** Layered Memory Center (User preferences + Project MEMORY.md): see protocol/memory.ts */
+  memory: {
+    GET: 'memory:get',
+    SAVE_PROJECT: 'memory:saveProject',
+    APPEND_PROJECT: 'memory:appendProject',
+    SAVE_USER: 'memory:saveUser',
+  },
+  /** Usage, cost & prompt cache telemetry dashboard */
+  telemetry: {
+    GET_SUMMARY: 'telemetry:getSummary',
   },
   /** Coding mode PR watcher (chat header PR chip): see protocol/pr-watch.ts */
   prWatch: {
@@ -430,6 +472,7 @@ export const RPC_CHANNELS = {
   },
   automations: {
     GET: 'automations:get',
+    CREATE: 'automations:create',
     TEST: 'automations:test',
     SET_ENABLED: 'automations:setEnabled',
     DUPLICATE: 'automations:duplicate',

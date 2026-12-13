@@ -8,7 +8,7 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { useAtomValue, useSetAtom } from 'jotai'
-import { AlertCircle, FolderOpen, GitBranch, X } from 'lucide-react'
+import { AlertCircle, Code2, FolderOpen, GitBranch, X } from 'lucide-react'
 import type { FileLinkClick } from '@craft-agent/ui'
 import type { GitStatusSummary } from '@craft-agent/shared/protocol'
 import { ChatDisplay, type ChatDisplayHandle } from '@/components/app-shell/ChatDisplay'
@@ -16,6 +16,17 @@ import { PanelHeader } from '@/components/app-shell/PanelHeader'
 import { ChatHeader } from '@/components/app-shell/chat-header/ChatHeader'
 import { SessionFilesSection } from '@/components/right-sidebar/SessionFilesSection'
 import { GitDiffDrawer } from '@/components/right-sidebar/GitDiffDrawer'
+import { ProjectExplorerDrawer } from '@/components/right-sidebar/ProjectExplorerDrawer'
+import { RewindDialog } from '@/components/chat/RewindDialog'
+import { MemoryCenterDialog } from '@/components/chat/MemoryCenterDialog'
+import { TelemetryHooksDialog } from '@/components/chat/TelemetryHooksDialog'
+import { PromptLibraryDialog } from '@/components/chat/PromptLibraryDialog'
+import { IntegratedTerminalPanel } from '@/components/terminal/IntegratedTerminalPanel'
+import {
+  buildSessionHtmlReport,
+  buildSessionMarkdownExport,
+  sanitizeExportFilename,
+} from '@/lib/session-export'
 import { SHIORI_TOGGLE_RIGHT_PANEL_EVENT } from '@/components/app-shell/ShioriCommandPalette'
 import { appendFileMentionToDraft } from '@/components/app-shell/command-palette-helpers'
 import { dispatchFocusInputEvent } from '@/components/app-shell/input/focus-input-events'
@@ -415,8 +426,8 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
   // Use isAsyncOperationOngoing for shimmer effect (sharing, updating share, revoking, title regeneration)
   const isAsyncOperationOngoing = session?.isAsyncOperationOngoing || sessionMeta?.isAsyncOperationOngoing || false
 
-  // On-demand collapsible right review drawer ('diff' | 'files' | null; closed by default)
-  const [rightPanelTab, setRightPanelTab] = React.useState<'diff' | 'files' | null>(null)
+  // On-demand collapsible right review drawer ('diff' | 'explorer' | 'files' | null; closed by default)
+  const [rightPanelTab, setRightPanelTab] = React.useState<'diff' | 'explorer' | 'files' | null>(null)
   const [diffDrawerWidth, setDiffDrawerWidth] = React.useState<number>(() => {
     try {
       const stored = window.localStorage.getItem('shiori:diff-drawer-width')
@@ -442,9 +453,11 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
   React.useEffect(() => {
     const handler = (event: Event) => {
       if (isFocusedPanel === false || isCompactMode) return
-      const detail = (event as CustomEvent<{ tab?: 'diff' | 'files' }>).detail
+      const detail = (event as CustomEvent<{ tab?: 'diff' | 'explorer' | 'files' }>).detail
       if (detail?.tab === 'diff') {
         setRightPanelTab((prev) => (prev === 'diff' ? null : 'diff'))
+      } else if (detail?.tab === 'explorer') {
+        setRightPanelTab((prev) => (prev === 'explorer' ? null : 'explorer'))
       } else if (detail?.tab === 'files') {
         setRightPanelTab((prev) => (prev === 'files' ? null : 'files'))
       }
@@ -464,7 +477,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
 
   const handleStartDrawerResize = React.useCallback(
     (startEvent: React.MouseEvent<HTMLDivElement>) => {
-      if (rightPanelTab !== 'diff') return
+      if (rightPanelTab !== 'diff' && rightPanelTab !== 'explorer') return
       startEvent.preventDefault()
       const startX = startEvent.clientX
       const startWidth = diffDrawerWidth
@@ -543,6 +556,152 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
       refreshGitStatus()
     }
   }, [rightPanelTab, refreshGitStatus])
+
+  // Checkpoint & Rewind timeline modal state
+  const [rewindDialogState, setRewindDialogState] = React.useState<{
+    open: boolean
+    initialMessageId?: string
+  }>({ open: false })
+  const [memoryDialogOpen, setMemoryDialogOpen] = React.useState(false)
+  const [telemetryDialogState, setTelemetryDialogState] = React.useState<{
+    open: boolean
+    tab: 'telemetry' | 'hooks'
+  }>({ open: false, tab: 'telemetry' })
+  const [promptLibraryOpen, setPromptLibraryOpen] = React.useState(false)
+
+  // Integrated bottom terminal panel state + Ctrl+` shortcut
+  const [terminalOpen, setTerminalOpen] = React.useState(false)
+  const [terminalHeight, setTerminalHeight] = React.useState(240)
+  const [pendingTerminalCmd, setPendingTerminalCmd] = React.useState<{ id: number; command: string } | null>(null)
+  const handleToggleTerminal = React.useCallback(() => {
+    setTerminalOpen((v) => !v)
+  }, [])
+  const handleRunInTerminal = React.useCallback((command: string) => {
+    setTerminalOpen(true)
+    setPendingTerminalCmd({ id: Date.now(), command })
+  }, [])
+
+  React.useEffect(() => {
+    if (isCompactMode) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === '`') {
+        e.preventDefault()
+        setTerminalOpen((v) => !v)
+      }
+    }
+    const onOpenRewindEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      setRewindDialogState({ open: true })
+    }
+    const onToggleTerminalEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      setTerminalOpen((v) => !v)
+    }
+    const onOpenMemoryEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      setMemoryDialogOpen(true)
+    }
+    const onOpenTelemetryEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string; tab?: 'telemetry' | 'hooks' }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      setTelemetryDialogState({ open: true, tab: detail?.tab ?? 'telemetry' })
+    }
+    const onOpenPromptsEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      setPromptLibraryOpen(true)
+    }
+    const onExportSessionEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ sessionId?: string; format?: 'md' | 'html' }>).detail
+      if (detail?.sessionId && detail.sessionId !== sessionId) return
+      if (!session) return
+      const safeName = sanitizeExportFilename(displayTitle || 'shiori-chat')
+      const format = detail?.format ?? 'md'
+      const content =
+        format === 'html'
+          ? buildSessionHtmlReport(session.messages, displayTitle, {
+              model: session.model,
+              totalTokens: session.tokenUsage?.totalTokens,
+              costUsd: session.tokenUsage?.costUsd,
+            })
+          : buildSessionMarkdownExport(session.messages, displayTitle, { model: session.model })
+      const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
+      const ext = format === 'html' ? 'html' : 'md'
+      const blob = new Blob([content], { type: mime })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${safeName}.${ext}`
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success(format === 'html' ? '已导出精美离线 HTML 报告' : '对话已导出为 Markdown', {
+        description: `${safeName}.${ext}`,
+      })
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('shiori:open-rewind', onOpenRewindEvent)
+    window.addEventListener('shiori:toggle-terminal', onToggleTerminalEvent)
+    window.addEventListener('shiori:open-memory', onOpenMemoryEvent)
+    window.addEventListener('shiori:open-telemetry', onOpenTelemetryEvent)
+    window.addEventListener('shiori:open-prompts', onOpenPromptsEvent)
+    window.addEventListener('shiori:export-session', onExportSessionEvent)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('shiori:open-rewind', onOpenRewindEvent)
+      window.removeEventListener('shiori:toggle-terminal', onToggleTerminalEvent)
+      window.removeEventListener('shiori:open-memory', onOpenMemoryEvent)
+      window.removeEventListener('shiori:open-telemetry', onOpenTelemetryEvent)
+      window.removeEventListener('shiori:open-prompts', onOpenPromptsEvent)
+      window.removeEventListener('shiori:export-session', onExportSessionEvent)
+    }
+  }, [isCompactMode, sessionId, session, displayTitle])
+
+  const handleStartTerminalResize = React.useCallback(
+    (event: React.MouseEvent) => {
+      event.preventDefault()
+      const startY = event.clientY
+      const startHeight = terminalHeight
+      const onMouseMove = (moveEvent: MouseEvent) => {
+        const delta = startY - moveEvent.clientY
+        const next = Math.max(150, Math.min(Math.round(window.innerHeight * 0.6), startHeight + delta))
+        setTerminalHeight(next)
+      }
+      const onMouseUp = () => {
+        window.removeEventListener('mousemove', onMouseMove)
+        window.removeEventListener('mouseup', onMouseUp)
+      }
+      window.addEventListener('mousemove', onMouseMove)
+      window.addEventListener('mouseup', onMouseUp)
+    },
+    [terminalHeight],
+  )
+
+  const handleOpenRewind = React.useCallback((userMessageId?: string) => {
+    setRewindDialogState({ open: true, initialMessageId: userMessageId })
+  }, [])
+
+  const handleRewindComplete = React.useCallback(
+    (result: import('@craft-agent/shared/protocol').RewindResult) => {
+      refreshGitStatus()
+      if (result.restoredPromptText && (result.mode === 'code_and_chat' || result.mode === 'chat_only')) {
+        handleInputChange(result.restoredPromptText)
+        dispatchFocusInputEvent({ sessionId })
+      }
+      const parts: string[] = []
+      if (result.filesRestored > 0) parts.push(`已还原 ${result.filesRestored} 个文件`)
+      if (result.messagesRemoved > 0) parts.push(`已撤回 ${result.messagesRemoved} 条消息`)
+      if (result.backupCheckpointId) parts.push('已自动保存回滚前安全备份')
+      toast.success(
+        t('checkpoint.rewindSuccess', { defaultValue: '回滚完成' }),
+        { description: parts.join(' · ') || '工作区已与所选快照同步' },
+      )
+    },
+    [refreshGitStatus, handleInputChange, sessionId, t],
+  )
 
   // Handle missing session - loading or deleted
   if (!session) {
@@ -657,7 +816,12 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
         gitStatus={gitStatus}
         isDiffPanelOpen={rightPanelTab === 'diff'}
         onToggleDiffPanel={handleToggleDiffPanel}
-        onCompactContext={session ? () => onSendMessage(session.id, '/compact') : undefined}
+        isTerminalOpen={terminalOpen}
+        onToggleTerminal={handleToggleTerminal}
+        onOpenRewind={() => handleOpenRewind()}
+        onOpenMemory={() => setMemoryDialogOpen(true)}
+        onOpenTelemetry={() => setTelemetryDialogState({ open: true, tab: 'telemetry' })}
+        onCompactContext={session ? (focus?: string) => onSendMessage(session.id, focus ? `/compact ${focus}` : '/compact') : undefined}
       />
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
@@ -710,23 +874,37 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
           connectionUnavailable={connectionUnavailable}
           compactMode={!!isCompactMode}
           enableCompactModelPicker={!!isCompactMode}
+          onOpenRewind={handleOpenRewind}
         />
+          {!isCompactMode && terminalOpen && (
+            <IntegratedTerminalPanel
+              cwd={effectiveGitDir}
+              height={terminalHeight}
+              onStartResize={handleStartTerminalResize}
+              onClose={() => setTerminalOpen(false)}
+              onSendToChat={session ? (prompt) => onSendMessage(session.id, prompt) : undefined}
+              pendingCommand={pendingTerminalCmd}
+              onPendingCommandConsumed={() => setPendingTerminalCmd(null)}
+            />
+          )}
         </div>
         {!isCompactMode && rightPanelTab !== null && (
           <aside
             aria-label={
               rightPanelTab === 'diff'
                 ? t('gitDiff.drawerTitle', { defaultValue: '代码改动' })
-                : t('chat.sessionFiles')
+                : rightPanelTab === 'explorer'
+                  ? t('explorer.drawerTitle', { defaultValue: '项目代码' })
+                  : t('chat.sessionFiles')
             }
-            style={rightPanelTab === 'diff' ? { width: diffDrawerWidth } : undefined}
+            style={rightPanelTab === 'diff' || rightPanelTab === 'explorer' ? { width: diffDrawerWidth } : undefined}
             className={cn(
               'relative shrink-0 border-l border-subtle bg-surface-sunken/50 flex flex-col min-h-0 max-w-[56vw]',
               rightPanelTab === 'files' && 'w-[292px]',
               isResizingDrawer && 'select-none',
             )}
           >
-            {rightPanelTab === 'diff' && (
+            {(rightPanelTab === 'diff' || rightPanelTab === 'explorer') && (
               <div
                 role="separator"
                 aria-orientation="vertical"
@@ -760,6 +938,20 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setRightPanelTab('explorer')}
+                  aria-pressed={rightPanelTab === 'explorer'}
+                  className={cn(
+                    'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-label-sm transition-colors duration-micro cursor-pointer',
+                    rightPanelTab === 'explorer'
+                      ? 'bg-accent-tint font-medium text-accent'
+                      : 'text-tertiary hover:bg-fill-hover hover:text-foreground',
+                  )}
+                >
+                  <Code2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('explorer.drawerTitle', { defaultValue: '项目代码' })}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setRightPanelTab('files')}
                   aria-pressed={rightPanelTab === 'files'}
                   className={cn(
@@ -790,6 +982,15 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
                 onRefresh={refreshGitStatus}
                 onOpenFile={(absPath) => handleOpenFile(absPath)}
                 onMentionFile={handleMentionDiffFile}
+                onSendPrompt={session ? (prompt) => onSendMessage(session.id, prompt) : undefined}
+              />
+            ) : rightPanelTab === 'explorer' ? (
+              <ProjectExplorerDrawer
+                rootDir={effectiveGitDir}
+                onOpenFile={(absPath) => handleOpenFile(absPath)}
+                onMentionFile={handleMentionDiffFile}
+                onSendPrompt={session ? (prompt) => onSendMessage(session.id, prompt) : undefined}
+                onRunInTerminal={handleRunInTerminal}
               />
             ) : (
               <>
@@ -817,6 +1018,42 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
           </aside>
         )}
       </div>
+      <RewindDialog
+        open={rewindDialogState.open}
+        sessionId={sessionId}
+        initialMessageId={rewindDialogState.initialMessageId}
+        isProcessing={isCurrentlyProcessing}
+        onClose={() => setRewindDialogState({ open: false })}
+        onRewindComplete={handleRewindComplete}
+      />
+      {activeWorkspaceId && (
+        <MemoryCenterDialog
+          open={memoryDialogOpen}
+          workspaceId={activeWorkspaceId}
+          projectId={session?.projectId ?? sessionMeta?.projectId ?? null}
+          onClose={() => setMemoryDialogOpen(false)}
+          onAutoDistill={session ? (prompt) => onSendMessage(session.id, prompt) : undefined}
+        />
+      )}
+      {activeWorkspaceId && (
+        <TelemetryHooksDialog
+          open={telemetryDialogState.open}
+          initialTab={telemetryDialogState.tab}
+          workspaceId={activeWorkspaceId}
+          onClose={() => setTelemetryDialogState((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+      <PromptLibraryDialog
+        open={promptLibraryOpen}
+        onClose={() => setPromptLibraryOpen(false)}
+        onInsertPrompt={(text) => {
+          handleInputChange(text)
+          dispatchFocusInputEvent({ sessionId })
+        }}
+        onSendPrompt={(text) => {
+          if (session) onSendMessage(session.id, text)
+        }}
+      />
     </div>
   )
 })

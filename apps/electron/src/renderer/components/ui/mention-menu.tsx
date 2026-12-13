@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
+import { GitBranch, History, TerminalSquare } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { FadingText } from '@/components/ui/fading-text'
 import { SkillAvatar } from '@/components/ui/skill-avatar'
@@ -19,7 +20,7 @@ import {
 // Types
 // ============================================================================
 
-export type MentionItemType = 'skill' | 'source' | 'file' | 'folder'
+export type MentionItemType = 'skill' | 'source' | 'file' | 'folder' | 'context'
 
 export interface MentionItem {
   id: string
@@ -30,7 +31,32 @@ export interface MentionItem {
   skill?: LoadedSkill
   source?: LoadedSource
   file?: { path: string; type: 'file' | 'directory'; relativePath: string }
+  contextPrompt?: string
 }
+
+const BUILTIN_CONTEXT_MENTIONS: MentionItem[] = [
+  {
+    id: 'git:diff',
+    type: 'context',
+    label: 'git:diff',
+    description: '当前工作区未提交的 Git Diff',
+    contextPrompt: '请结合当前工作区的 `git diff` 改动来分析：',
+  },
+  {
+    id: 'git:log',
+    type: 'context',
+    label: 'git:log',
+    description: '最近 15 条 Git 提交历史',
+    contextPrompt: '请结合最近 15 条 `git log --oneline -n 15` 提交历史来分析：',
+  },
+  {
+    id: 'terminal',
+    type: 'context',
+    label: 'terminal',
+    description: '引用终端上下文与最近输出',
+    contextPrompt: '请结合当前项目终端环境与最近报错输出：',
+  },
+]
 
 export interface MentionSection {
   id: string
@@ -349,6 +375,15 @@ export function InlineMentionMenu({
                 {item.type === 'file' && (
                   <FileMenuIcon name={item.label} />
                 )}
+                {item.type === 'context' && (
+                  item.id === 'terminal' ? (
+                    <TerminalSquare className="size-4 text-accent" />
+                  ) : item.id === 'git:log' ? (
+                    <History className="size-4 text-accent" />
+                  ) : (
+                    <GitBranch className="size-4 text-accent" />
+                  )
+                )}
               </div>
 
               {/* Label and optional path/badge */}
@@ -364,12 +399,19 @@ export function InlineMentionMenu({
                 </>
               ) : (
                 <>
-                  {/* Skill/source: label with type badge */}
+                  {/* Skill/source/context: label with type badge */}
                   <div className="flex-1 min-w-0">
                     <span className="truncate block">{item.label}</span>
+                    {item.type === 'context' && item.description && (
+                      <span className="truncate block text-[11px] text-tertiary">{item.description}</span>
+                    )}
                   </div>
                   <span className={MENU_TYPE_BADGE}>
-                    {item.type === 'skill' ? t('common.skill') : t('common.source')}
+                    {item.type === 'skill'
+                      ? t('common.skill')
+                      : item.type === 'context'
+                        ? 'Context'
+                        : t('common.source')}
                   </span>
                 </>
               )}
@@ -512,9 +554,16 @@ export function useInlineMention({
     }
   }, [])
 
-  // Build sections from available data (skills, sources, and file search results)
+  // Build sections from available data (context shortcuts, skills, sources, and file search results)
   const sections = React.useMemo((): MentionSection[] => {
     const result: MentionSection[] = []
+
+    // Smart context shortcuts (@git:diff, @git:log, @terminal)
+    result.push({
+      id: 'context',
+      label: 'Context',
+      items: BUILTIN_CONTEXT_MENTIONS,
+    })
 
     // Skills section
     if (skills.length > 0) {
@@ -713,6 +762,8 @@ export function useInlineMention({
         mentionText = buildMentionText('file', item.file?.relativePath || item.id)
       } else if (item.type === 'folder') {
         mentionText = buildMentionText('folder', item.file?.relativePath || item.id)
+      } else if (item.type === 'context') {
+        mentionText = (item.contextPrompt ?? `@${item.id}`) + ' '
       } else {
         mentionText = buildMentionText('skill', item.id)
       }

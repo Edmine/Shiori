@@ -1,7 +1,21 @@
 import * as React from 'react'
 import { useTranslation } from "react-i18next"
 import { Command as CommandPrimitive } from 'cmdk'
-import { Check, Minimize2 } from 'lucide-react'
+import {
+  BarChart3,
+  BookMarked,
+  Brain,
+  Check,
+  Download,
+  FileCode2,
+  FileText,
+  GitBranch,
+  History,
+  Minimize2,
+  Sparkles,
+  TerminalSquare,
+  Webhook,
+} from 'lucide-react'
 import { Icon_Folder } from '@craft-agent/ui'
 import { cn } from '@/lib/utils'
 import {
@@ -20,7 +34,20 @@ import { DEFAULT_PERMISSION_MODES, PERMISSION_MODE_CONFIG, PERMISSION_MODE_ORDER
 // Types
 // ============================================================================
 
-export type SlashCommandId = PermissionMode | 'compact'
+export type SlashCommandId =
+  | PermissionMode
+  | 'compact'
+  | 'review'
+  | 'rewind'
+  | 'init'
+  | 'diff'
+  | 'terminal'
+  | 'memory'
+  | 'cost'
+  | 'hooks'
+  | 'prompts'
+  | 'export'
+  | 'export-html'
 
 /** Union type for all item types in the slash menu */
 export type SlashItemType = 'command' | 'folder'
@@ -114,9 +141,101 @@ const compactCommand: SlashCommand = {
   icon: <Minimize2 className={MENU_ICON_SIZE} />,
 }
 
+const reviewCommand: SlashCommand = {
+  id: 'review',
+  label: 'Review Diff',
+  description: 'Run a structured AI code review on current Git working-tree changes',
+  icon: <Sparkles className={MENU_ICON_SIZE} />,
+}
+
+const rewindCommand: SlashCommand = {
+  id: 'rewind',
+  label: 'Rewind Checkpoint',
+  description: 'Open Checkpoint & Rewind timeline to restore files or chat',
+  icon: <History className={MENU_ICON_SIZE} />,
+}
+
+const initCommand: SlashCommand = {
+  id: 'init',
+  label: 'Init Project Guide',
+  description: 'Analyze repository architecture and draft/update CLAUDE.md',
+  icon: <FileCode2 className={MENU_ICON_SIZE} />,
+}
+
+const diffCommand: SlashCommand = {
+  id: 'diff',
+  label: 'Git Diff Panel',
+  description: 'Toggle the interactive Git Diff & Code Review workbench',
+  icon: <GitBranch className={MENU_ICON_SIZE} />,
+}
+
+const terminalCommand: SlashCommand = {
+  id: 'terminal',
+  label: 'Toggle Terminal',
+  description: 'Open or collapse the integrated interactive terminal (Ctrl+`)',
+  icon: <TerminalSquare className={MENU_ICON_SIZE} />,
+}
+
+const memoryCommand: SlashCommand = {
+  id: 'memory',
+  label: 'Memory Center',
+  description: 'Inspect and edit project MEMORY.md & global user preferences',
+  icon: <Brain className={MENU_ICON_SIZE} />,
+}
+
+const costCommand: SlashCommand = {
+  id: 'cost',
+  label: 'Cost & Cache Dashboard',
+  description: 'Inspect workspace token spend, prompt cache hit rate & model breakdown',
+  icon: <BarChart3 className={MENU_ICON_SIZE} />,
+}
+
+const hooksCommand: SlashCommand = {
+  id: 'hooks',
+  label: 'Visual Hooks Studio',
+  description: 'Visually create and toggle PreToolUse / PostToolUse / Cron automation hooks',
+  icon: <Webhook className={MENU_ICON_SIZE} />,
+}
+
+const promptsCommand: SlashCommand = {
+  id: 'prompts',
+  label: 'Prompt Templates',
+  description: 'Open reusable prompt library with dynamic {{variable}} forms',
+  icon: <BookMarked className={MENU_ICON_SIZE} />,
+}
+
+const exportCommand: SlashCommand = {
+  id: 'export',
+  label: 'Export Markdown',
+  description: 'Export the current conversation transcript as a Markdown file',
+  icon: <Download className={MENU_ICON_SIZE} />,
+}
+
+const exportHtmlCommand: SlashCommand = {
+  id: 'export-html',
+  label: 'Export HTML Report',
+  description: 'Export a standalone Washi-styled offline HTML report with embedded shiori-ui widgets',
+  icon: <FileText className={MENU_ICON_SIZE} />,
+}
+
+export const FEATURE_SLASH_COMMANDS: SlashCommand[] = [
+  compactCommand,
+  reviewCommand,
+  rewindCommand,
+  initCommand,
+  diffCommand,
+  terminalCommand,
+  memoryCommand,
+  costCommand,
+  hooksCommand,
+  promptsCommand,
+  exportCommand,
+  exportHtmlCommand,
+]
+
 export const DEFAULT_SLASH_COMMANDS: SlashCommand[] = [
   ...permissionModeCommands,
-  compactCommand,
+  ...FEATURE_SLASH_COMMANDS,
 ]
 
 export const DEFAULT_SLASH_COMMAND_GROUPS: CommandGroup[] = [
@@ -625,7 +744,7 @@ export function useInlineSlashCommand({
     result.push({
       id: 'commands',
       label: 'Commands',
-      items: [compactCommand],
+      items: FEATURE_SLASH_COMMANDS,
     })
 
     // Recent folders section - sorted alphabetically by folder name, show all

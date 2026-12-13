@@ -33,15 +33,75 @@ export interface InteractiveUiThemeSnapshot {
   fontMono: string
 }
 
+export interface InspectedUiElement {
+  tag: string
+  selector: string
+  text: string
+  styles: Record<string, string>
+}
+
 export type InteractiveUiBridgeMessage =
   | { type: 'resize'; height: number }
   | { type: 'action'; message: string; label?: string; data?: unknown }
   | { type: 'copy'; text: string }
+  | { type: 'inspect_pick'; element: InspectedUiElement }
 
 export const INTERACTIVE_UI_CHANNEL = 'shiori-ui-v1'
 export const INTERACTIVE_UI_MIN_HEIGHT = 120
 export const INTERACTIVE_UI_MAX_HEIGHT = 760
 export const INTERACTIVE_UI_DEFAULT_HEIGHT = 320
+
+export interface InteractiveUiVersionEntry {
+  version: number
+  title: string
+  html: string
+  messageId: string
+  timestamp?: number
+}
+
+/** Normalize widget title to group iterative versions (v1, v2, v3) reliably */
+export function normalizeInteractiveUiVersionKey(title?: string): string {
+  return (title || 'untitled')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+(?:v\d+|版\d*|\(\d+\))$/i, '')
+    .replace(/\s+/g, ' ')
+}
+
+/**
+ * Scan assistant messages in chronological order and group all ```shiori-ui / ```interactive-ui
+ * fenced blocks into version timelines keyed by normalized title.
+ */
+export function extractInteractiveUiVersions(
+  messages: Array<{ id: string; role: string; content?: string; timestamp?: number }>,
+): Map<string, InteractiveUiVersionEntry[]> {
+  const byKey = new Map<string, InteractiveUiVersionEntry[]>()
+  const fenceRegex = /```(?:shiori-ui|interactive-ui)\s*\r?\n([\s\S]*?)```/gi
+
+  for (const msg of messages) {
+    if (msg.role !== 'assistant' || !msg.content) continue
+    fenceRegex.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = fenceRegex.exec(msg.content)) !== null) {
+      const rawCode = match[1]?.trim()
+      if (!rawCode) continue
+      const spec = parseInteractiveUiSpec(rawCode)
+      if (!spec?.html) continue
+      const title = spec.title || '交互视图'
+      const key = normalizeInteractiveUiVersionKey(title)
+      const list = byKey.get(key) ?? []
+      list.push({
+        version: list.length + 1,
+        title,
+        html: spec.html,
+        messageId: msg.id,
+        timestamp: msg.timestamp,
+      })
+      byKey.set(key, list)
+    }
+  }
+  return byKey
+}
 
 export function clampInteractiveUiHeight(height: number): number {
   if (!Number.isFinite(height)) return INTERACTIVE_UI_DEFAULT_HEIGHT
@@ -366,7 +426,87 @@ function buildBridgeHeadHtml(instanceId: string, theme: InteractiveUiThemeSnapsh
       });
       window.dispatchEvent(new CustomEvent('shiori:theme', { detail: { mode: msg.mode, vars: msg.vars } }));
     }
+    if (msg.type === 'inspect_mode') {
+      setInspectMode(Boolean(msg.enabled));
+    }
   });
+  var inspectEnabled = false;
+  var inspectRing = null;
+  function ensureInspectRing() {
+    if (inspectRing) return inspectRing;
+    inspectRing = document.createElement('div');
+    inspectRing.setAttribute('data-shiori-inspector', 'true');
+    inspectRing.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:2px dashed var(--accent,#286b73);background:var(--accent-tint,rgba(40,107,115,0.12));border-radius:6px;transition:all 60ms ease;display:none;';
+    document.documentElement.appendChild(inspectRing);
+    return inspectRing;
+  }
+  function buildCssSelector(el) {
+    var parts = [];
+    var cur = el;
+    var depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.body && cur !== document.documentElement && depth < 5) {
+      var tag = cur.tagName.toLowerCase();
+      if (cur.id) {
+        parts.unshift(tag + '#' + cur.id);
+        break;
+      }
+      var cls = (typeof cur.className === 'string' ? cur.className : '').trim().split(/\s+/).filter(Boolean).slice(0, 2);
+      var seg = tag + (cls.length ? '.' + cls.join('.') : '');
+      var parent = cur.parentElement;
+      if (parent) {
+        var siblings = Array.prototype.filter.call(parent.children, function(c) { return c.tagName === cur.tagName; });
+        if (siblings.length > 1) {
+          seg += ':nth-of-type(' + (siblings.indexOf(cur) + 1) + ')';
+        }
+      }
+      parts.unshift(seg);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(' > ') || (el.tagName ? el.tagName.toLowerCase() : 'element');
+  }
+  function setInspectMode(enabled) {
+    inspectEnabled = enabled;
+    document.documentElement.style.cursor = enabled ? 'crosshair' : '';
+    if (!enabled && inspectRing) inspectRing.style.display = 'none';
+  }
+  document.addEventListener('mousemove', function(ev) {
+    if (!inspectEnabled) return;
+    var el = ev.target;
+    if (!el || el.nodeType !== 1 || el.getAttribute('data-shiori-inspector')) return;
+    var rect = el.getBoundingClientRect();
+    var ring = ensureInspectRing();
+    ring.style.display = 'block';
+    ring.style.left = rect.left + 'px';
+    ring.style.top = rect.top + 'px';
+    ring.style.width = rect.width + 'px';
+    ring.style.height = rect.height + 'px';
+  }, true);
+  document.addEventListener('click', function(ev) {
+    if (!inspectEnabled) return;
+    var el = ev.target;
+    if (!el || el.nodeType !== 1 || el.getAttribute('data-shiori-inspector')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var cs = window.getComputedStyle(el);
+    var styles = {
+      fontSize: cs.fontSize,
+      color: cs.color,
+      backgroundColor: cs.backgroundColor,
+      borderRadius: cs.borderRadius,
+      padding: cs.padding
+    };
+    setInspectMode(false);
+    post({
+      type: 'inspect_pick',
+      element: {
+        tag: el.tagName.toLowerCase(),
+        selector: buildCssSelector(el),
+        text: (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100),
+        styles: styles
+      }
+    });
+  }, true);
   document.addEventListener('click', function(ev) {
     var target = ev.target && ev.target.closest ? ev.target.closest('[data-shiori-send]') : null;
     if (!target) return;
@@ -411,6 +551,15 @@ function buildBridgeHeadHtml(instanceId: string, theme: InteractiveUiThemeSnapsh
   });
 })();
 </script>`
+}
+
+export function buildInspectModePostMessage(instanceId: string, enabled: boolean) {
+  return {
+    channel: INTERACTIVE_UI_CHANNEL,
+    instanceId,
+    type: 'inspect_mode',
+    enabled,
+  }
 }
 
 export function buildThemePostMessage(instanceId: string, theme: InteractiveUiThemeSnapshot) {
@@ -574,6 +723,19 @@ export function parseInteractiveUiBridgeMessage(
 
   if (msg.type === 'copy' && typeof msg.text === 'string' && msg.text.length > 0) {
     return { type: 'copy', text: msg.text.slice(0, 50_000) }
+  }
+
+  if (msg.type === 'inspect_pick' && msg.element && typeof msg.element === 'object') {
+    const el = msg.element as Record<string, unknown>
+    const tag = typeof el.tag === 'string' ? el.tag.slice(0, 40) : 'element'
+    const selector = typeof el.selector === 'string' ? el.selector.slice(0, 240) : tag
+    const text = typeof el.text === 'string' ? el.text.slice(0, 160) : ''
+    const rawStyles = el.styles && typeof el.styles === 'object' ? (el.styles as Record<string, unknown>) : {}
+    const styles: Record<string, string> = {}
+    for (const [k, v] of Object.entries(rawStyles)) {
+      if (typeof v === 'string') styles[k] = v.slice(0, 80)
+    }
+    return { type: 'inspect_pick', element: { tag, selector, text, styles } }
   }
 
   return null

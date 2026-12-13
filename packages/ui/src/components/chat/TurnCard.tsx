@@ -213,6 +213,8 @@ export interface TurnCardProps {
   compactMode?: boolean
   /** Callback to branch the session from a specific message */
   onBranch?: (messageId: string, options?: { newPanel?: boolean }) => void
+  /** Open Checkpoint & Rewind timeline pre-selected to this turn */
+  onRewind?: () => void
   /** Callback to add an annotation to a response message */
   onAddAnnotation?: (messageId: string, annotation: AnnotationV1) => void
   /** Callback to remove a persisted annotation from a response message */
@@ -419,6 +421,7 @@ export interface ResponseCardProps {
   compactMode?: boolean
   /** Callback to branch the session from this response */
   onBranch?: (options?: { newPanel?: boolean }) => void
+  onRewind?: () => void
   /** Callback to add annotation from selected text */
   onAddAnnotation?: (messageId: string, annotation: AnnotationV1) => void
   /** Callback to remove persisted annotation */
@@ -627,6 +630,7 @@ export function ResponseCard({
   showAcceptPlan = true,
   compactMode = false,
   onBranch,
+  onRewind,
   onAddAnnotation,
   onRemoveAnnotation,
   onUpdateAnnotation,
@@ -1436,6 +1440,7 @@ export function ResponseCard({
       onPopOut={onPopOut}
       onViewFullscreen={() => setIsFullscreen(true)}
       onBranch={onBranch}
+      onRewind={onRewind}
       trailing={canAcceptPlan ? (
         <div
           className={cn(
@@ -1560,6 +1565,7 @@ export const TurnCard = React.memo(function TurnCard({
   animateResponse = false,
   compactMode = false,
   onBranch,
+  onRewind,
   onAddAnnotation,
   onRemoveAnnotation,
   onUpdateAnnotation,
@@ -1763,6 +1769,7 @@ export const TurnCard = React.memo(function TurnCard({
       isLastResponse={isLastResponse}
       compactMode={compactMode}
       onBranch={onBranch && resp.messageId ? (options?: { newPanel?: boolean }) => onBranch(resp.messageId!, options) : undefined}
+      onRewind={onRewind}
       sendMessageKey={sendMessageKey}
       hasActiveFollowUpAnnotations={hasActiveFollowUpAnnotations}
       openAnnotationRequest={openAnnotationRequest}

@@ -12,7 +12,7 @@
 
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Folder, FolderOpen, GitBranch, Info, MoreHorizontal, Pencil } from 'lucide-react'
+import { Folder, FolderOpen, GitBranch, History, Info, MoreHorizontal, Pencil, TerminalSquare } from 'lucide-react'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@craft-agent/ui'
 import type { GitStatusSummary } from '@craft-agent/shared/protocol'
 import { PanelHeaderCenterButton } from '@/components/ui/PanelHeaderCenterButton'
@@ -77,8 +77,18 @@ export interface ChatHeaderProps {
   isDiffPanelOpen?: boolean
   /** Toggle the right-hand Git Diff review drawer */
   onToggleDiffPanel?: () => void
-  /** Optional manual /compact trigger tucked inside the context status popover footer */
-  onCompactContext?: () => void
+  /** Open Checkpoint & Rewind timeline modal */
+  onOpenRewind?: () => void
+  /** Whether the bottom integrated terminal panel is open */
+  isTerminalOpen?: boolean
+  /** Toggle the bottom integrated terminal panel */
+  onToggleTerminal?: () => void
+  /** Open the Layered Memory Center modal */
+  onOpenMemory?: () => void
+  /** Open the Usage/Cost Telemetry & Hooks Studio modal */
+  onOpenTelemetry?: () => void
+  /** Optional manual /compact trigger (with optional focus instruction) */
+  onCompactContext?: (focus?: string) => void
 }
 
 type DrawerState = { open: boolean; view: 'root' | 'status' }
@@ -115,6 +125,11 @@ function sameHeaderProps(prev: ChatHeaderProps, next: ChatHeaderProps): boolean 
     && prev.gitStatus === next.gitStatus
     && prev.isDiffPanelOpen === next.isDiffPanelOpen
     && prev.onToggleDiffPanel === next.onToggleDiffPanel
+    && prev.onOpenRewind === next.onOpenRewind
+    && prev.isTerminalOpen === next.isTerminalOpen
+    && prev.onToggleTerminal === next.onToggleTerminal
+    && prev.onOpenMemory === next.onOpenMemory
+    && prev.onOpenTelemetry === next.onOpenTelemetry
     && sameFields(prev.item, next.item)
 }
 
@@ -140,6 +155,11 @@ export const ChatHeader = React.memo(function ChatHeader({
   gitStatus,
   isDiffPanelOpen = false,
   onToggleDiffPanel,
+  onOpenRewind,
+  isTerminalOpen = false,
+  onToggleTerminal,
+  onOpenMemory,
+  onOpenTelemetry,
   onCompactContext,
 }: ChatHeaderProps) {
   const { t } = useTranslation()
@@ -155,6 +175,30 @@ export const ChatHeader = React.memo(function ChatHeader({
     }),
     [activeSession?.currentStatus?.statusType, activeSession?.tokenUsage],
   )
+  const headerContextBreakdown = React.useMemo(() => {
+    const msgs = activeSession?.messages
+    if (!msgs || msgs.length === 0) return null
+    let userChars = 0
+    let assistantChars = 0
+    let toolChars = 0
+    for (const m of msgs) {
+      const contentLen = (m.content?.length ?? 0)
+      if (m.role === 'user') {
+        userChars += contentLen
+      } else if (m.role === 'tool') {
+        toolChars += contentLen + (m.toolResult?.length ?? 0) + (m.toolInput ? JSON.stringify(m.toolInput).length : 0)
+      } else if (m.role === 'assistant') {
+        assistantChars += contentLen
+      }
+    }
+    const userTokens = Math.round(userChars / 3.4)
+    const assistantTokens = Math.round(assistantChars / 3.4)
+    const toolTokens = Math.round(toolChars / 3.4)
+    const measured = headerContextDisplay.usedTokens ?? 0
+    const accounted = userTokens + assistantTokens + toolTokens
+    const otherTokens = measured > accounted ? measured - accounted : Math.round(accounted * 0.12)
+    return { userTokens, assistantTokens, toolTokens, otherTokens }
+  }, [activeSession?.messages, headerContextDisplay.usedTokens])
   const headerContextLabels = React.useMemo(
     () => getContextDisplayLabels(headerContextDisplay, t),
     [headerContextDisplay, t],
@@ -432,13 +476,32 @@ export const ChatHeader = React.memo(function ChatHeader({
           </TooltipContent>
         </Tooltip>
       )}
+      {item && !compact && onToggleTerminal && (
+        <PanelHeaderCenterButton
+          icon={<TerminalSquare className="h-4 w-4" />}
+          tooltip={t('terminal.headerTooltip', { defaultValue: '内置终端 (Ctrl+`)' })}
+          aria-pressed={isTerminalOpen}
+          onClick={onToggleTerminal}
+          className={cn(isTerminalOpen && 'bg-accent-tint text-accent hover:bg-accent-tint hover:text-accent')}
+        />
+      )}
+      {item && !compact && onOpenRewind && (
+        <PanelHeaderCenterButton
+          icon={<History className="h-4 w-4" />}
+          tooltip={t('checkpoint.headerTooltip', { defaultValue: 'Checkpoint & Rewind 时间线' })}
+          onClick={onOpenRewind}
+        />
+      )}
       {item && !compact && (
         <ContextUsageChip
           display={headerContextDisplay}
           labels={headerContextLabels}
+          breakdown={headerContextBreakdown}
           isProcessing={Boolean(activeSession?.isProcessing)}
           isCompacting={activeSession?.currentStatus?.statusType === 'compacting'}
           onCompact={onCompactContext}
+          onOpenMemory={onOpenMemory}
+          onOpenTelemetry={onOpenTelemetry}
           side="bottom"
           align="end"
         />

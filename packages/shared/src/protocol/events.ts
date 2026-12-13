@@ -9,6 +9,7 @@ import type { LoadedSkill } from '../skills/types'
 import type { LoadedProject } from '../projects/types'
 import type { LoadedPage } from '../pages/types'
 import type { PrWatchSessionState } from './pr-watch'
+import type { TerminalExitPayload, TerminalOutputChunk } from './terminal'
 import { RPC_CHANNELS } from './channels'
 import type {
   SessionEvent,
@@ -35,6 +36,9 @@ export interface BroadcastEventMap {
   [RPC_CHANNELS.pages.CHANGED]: [workspaceId: string, pages: LoadedPage[]]
   // PR watcher: to the subscribing client only
   [RPC_CHANNELS.prWatch.CHANGED]: [sessionId: string, state: PrWatchSessionState]
+  // Integrated terminal: to the owning client only
+  [RPC_CHANNELS.terminal.OUTPUT]: [chunk: TerminalOutputChunk]
+  [RPC_CHANNELS.terminal.EXIT]: [payload: TerminalExitPayload]
   [RPC_CHANNELS.tasks.GENERATED]: [workspaceId: string, result: TaskGenerateResult]
   [RPC_CHANNELS.llmConnections.CHANGED]: []
   [RPC_CHANNELS.permissions.DEFAULTS_CHANGED]: [value: null]

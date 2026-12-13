@@ -9,6 +9,11 @@ import { readFileAttachment, validateImageForClaudeAPI, IMAGE_LIMITS } from '@cr
 import { getSessionAttachmentsPath, validateSessionId } from '@craft-agent/shared/sessions'
 import { getWorkspaceByNameOrId } from '@craft-agent/shared/config'
 import { resizeImageForAPI, inspectImageBuffer, isHeicMime, isHeicBuffer, decodeHeicToJpeg } from '@craft-agent/server-core/services'
+import {
+  listProjectTree,
+  readProjectFile,
+  getProjectScripts,
+} from '../../services/project-explorer'
 import { sanitizeFilename, validateFilePath, getWorkspaceAllowedDirs } from '@craft-agent/server-core/handlers'
 import { MarkItDown } from 'markitdown-js'
 import type { RpcServer } from '@craft-agent/server-core/transport'
@@ -27,6 +32,9 @@ export const HANDLED_CHANNELS = [
   RPC_CHANNELS.file.GENERATE_THUMBNAIL,
   RPC_CHANNELS.fs.SEARCH,
   RPC_CHANNELS.fs.LIST_DIRECTORY,
+  RPC_CHANNELS.fs.LIST_PROJECT_TREE,
+  RPC_CHANNELS.fs.READ_PROJECT_FILE,
+  RPC_CHANNELS.fs.GET_PROJECT_SCRIPTS,
 ] as const
 
 export function registerFilesHandlers(server: RpcServer, deps: HandlerDeps): void {
@@ -614,5 +622,17 @@ export function registerFilesHandlers(server: RpcServer, deps: HandlerDeps): voi
       totalEntries,
       entries,
     } satisfies DirectoryListingResult
+  })
+
+  server.handle(RPC_CHANNELS.fs.LIST_PROJECT_TREE, async (_ctx, rootDir: string, relDir?: string) => {
+    return listProjectTree(rootDir, relDir)
+  })
+
+  server.handle(RPC_CHANNELS.fs.READ_PROJECT_FILE, async (_ctx, rootDir: string, relativePath: string) => {
+    return readProjectFile(rootDir, relativePath)
+  })
+
+  server.handle(RPC_CHANNELS.fs.GET_PROJECT_SCRIPTS, async (_ctx, rootDir: string) => {
+    return getProjectScripts(rootDir)
   })
 }

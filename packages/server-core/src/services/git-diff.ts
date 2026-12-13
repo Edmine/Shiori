@@ -8,10 +8,12 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { readFile, stat } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { readFile, rm, stat } from 'node:fs/promises'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type {
+  GitActionResult,
   GitChangedFile,
+  GitCommitResult,
   GitFileChangeStatus,
   GitFileDiffOptions,
   GitFileDiffPayload,
@@ -412,4 +414,165 @@ export async function getGitFileDiff(
     modified: isBinary ? '' : modified,
     isBinary,
   }
+}
+
+function runGitWithInput(
+  dir: string,
+  args: string[],
+  input?: string,
+  timeoutMs = GIT_DIFF_TIMEOUT_MS,
+): Promise<RawExecResult> {
+  return new Promise((done) => {
+    const child = execFile(
+      'git',
+      ['-C', dir, ...args],
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, encoding: 'buffer', windowsHide: true },
+      (error, stdout, stderr) => {
+        done({
+          ok: !error,
+          stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? ''),
+          stderr: Buffer.isBuffer(stderr) ? stderr.toString('utf8') : String(stderr ?? ''),
+        })
+      },
+    )
+    if (input !== undefined && child.stdin) {
+      child.stdin.write(input, 'utf8')
+      child.stdin.end()
+    }
+  })
+}
+
+async function resolveRepoRoot(dirPath: string): Promise<string | null> {
+  if (!dirPath || !existsSync(dirPath)) return null
+  const topRes = await runGitRaw(dirPath, ['rev-parse', '--show-toplevel'])
+  if (!topRes.ok) return null
+  const root = topRes.stdout.toString('utf8').trim()
+  return root || null
+}
+
+function validateRepoRelativePath(repoRoot: string, relPath: string): { absPath: string; posixRel: string } | null {
+  const posixRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '')
+  if (!posixRel) return null
+  const absRoot = resolve(repoRoot)
+  const absPath = resolve(absRoot, ...posixRel.split('/'))
+  const rel = relative(absRoot, absPath)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return null
+  if (rel.split(sep)[0] === '.git') return null
+  return { absPath, posixRel }
+}
+
+/**
+ * Stage specific repo-relative paths or all changes (`paths === 'all'`).
+ */
+export async function stageGitFiles(
+  dirPath: string,
+  paths: string[] | 'all',
+): Promise<GitActionResult> {
+  const repoRoot = await resolveRepoRoot(dirPath)
+  if (!repoRoot) return { ok: false, error: 'Not a Git repository.' }
+
+  if (paths === 'all') {
+    const res = await runGitRaw(repoRoot, ['add', '-A'])
+    return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || 'git add -A failed' }
+  }
+
+  const validPaths = paths
+    .map((p) => validateRepoRelativePath(repoRoot, p)?.posixRel)
+    .filter((p): p is string => Boolean(p))
+  if (validPaths.length === 0) return { ok: false, error: 'No valid file paths to stage.' }
+
+  const res = await runGitRaw(repoRoot, ['add', '--', ...validPaths])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || 'git add failed' }
+}
+
+/**
+ * Unstage specific repo-relative paths or all staged changes (`paths === 'all'`).
+ */
+export async function unstageGitFiles(
+  dirPath: string,
+  paths: string[] | 'all',
+): Promise<GitActionResult> {
+  const repoRoot = await resolveRepoRoot(dirPath)
+  if (!repoRoot) return { ok: false, error: 'Not a Git repository.' }
+
+  const hasHead = (await runGitRaw(repoRoot, ['rev-parse', '--verify', 'HEAD'])).ok
+
+  if (paths === 'all') {
+    const res = hasHead
+      ? await runGitRaw(repoRoot, ['reset', 'HEAD'])
+      : await runGitRaw(repoRoot, ['rm', '--cached', '-r', '.'])
+    return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || 'Unstage failed' }
+  }
+
+  const validPaths = paths
+    .map((p) => validateRepoRelativePath(repoRoot, p)?.posixRel)
+    .filter((p): p is string => Boolean(p))
+  if (validPaths.length === 0) return { ok: false, error: 'No valid file paths to unstage.' }
+
+  const res = hasHead
+    ? await runGitRaw(repoRoot, ['reset', 'HEAD', '--', ...validPaths])
+    : await runGitRaw(repoRoot, ['rm', '--cached', '--', ...validPaths])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || 'Unstage failed' }
+}
+
+/**
+ * Discard working-tree changes for a single file (or delete an untracked file).
+ */
+export async function discardGitFile(
+  dirPath: string,
+  filePath: string,
+  status?: GitFileChangeStatus,
+): Promise<GitActionResult> {
+  const repoRoot = await resolveRepoRoot(dirPath)
+  if (!repoRoot) return { ok: false, error: 'Not a Git repository.' }
+
+  const checked = validateRepoRelativePath(repoRoot, filePath)
+  if (!checked) return { ok: false, error: 'Invalid file path.' }
+
+  // Check if file exists in HEAD
+  const inHead = (await runGitRaw(repoRoot, ['cat-file', '-e', `HEAD:${checked.posixRel}`])).ok
+
+  if (status === 'untracked' || !inHead) {
+    // Unstage if it was newly added (`git add` before first commit)
+    await runGitRaw(repoRoot, ['rm', '--cached', '--ignore-unmatch', '--', checked.posixRel])
+    await rm(checked.absPath, { force: true, recursive: true })
+    return { ok: true }
+  }
+
+  // Tracked file in HEAD: restore both index and working tree to HEAD
+  const res = await runGitRaw(repoRoot, ['checkout', 'HEAD', '--', checked.posixRel])
+  return res.ok ? { ok: true } : { ok: false, error: res.stderr.trim() || 'Failed to discard changes.' }
+}
+
+/**
+ * Commit staged changes (or stage all first when `stageAll === true`).
+ */
+export async function commitGitChanges(
+  dirPath: string,
+  message: string,
+  stageAll = false,
+): Promise<GitCommitResult> {
+  const repoRoot = await resolveRepoRoot(dirPath)
+  if (!repoRoot) return { ok: false, error: 'Not a Git repository.' }
+
+  const trimmed = message.trim()
+  if (!trimmed) return { ok: false, error: 'Commit message cannot be empty.' }
+
+  if (stageAll) {
+    const addRes = await runGitRaw(repoRoot, ['add', '-A'])
+    if (!addRes.ok) {
+      return { ok: false, error: addRes.stderr.trim() || 'Failed to stage changes.' }
+    }
+  }
+
+  const commitRes = await runGitWithInput(repoRoot, ['commit', '-F', '-'], trimmed)
+  if (!commitRes.ok) {
+    const errText = (commitRes.stderr || commitRes.stdout.toString('utf8')).trim()
+    return { ok: false, error: errText || 'git commit failed.' }
+  }
+
+  const hashRes = await runGitRaw(repoRoot, ['rev-parse', '--short', 'HEAD'])
+  const commitHash = hashRes.ok ? hashRes.stdout.toString('utf8').trim() : undefined
+  const summary = commitRes.stdout.toString('utf8').split('\n')[0]?.trim()
+  return { ok: true, commitHash, summary }
 }

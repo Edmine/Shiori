@@ -1,6 +1,11 @@
 import { readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
-import { RPC_CHANNELS, AUTOMATIONS_LOAD_ISSUES_KEY } from '@craft-agent/shared/protocol'
+import {
+  RPC_CHANNELS,
+  AUTOMATIONS_LOAD_ISSUES_KEY,
+  type CreateAutomationHookInput,
+  type CreateAutomationHookResult,
+} from '@craft-agent/shared/protocol'
 import { getWorkspaceByNameOrId } from '@craft-agent/shared/config'
 import { appendAutomationHistoryEntry } from '@craft-agent/shared/automations/history-store'
 import { AUTOMATION_HISTORY_MAX_RUNS_PER_MATCHER } from '@craft-agent/shared/automations/constants'
@@ -56,6 +61,7 @@ async function withAutomationMatcher(workspaceId: string, eventName: string, mat
 
 export const HANDLED_CHANNELS = [
   RPC_CHANNELS.automations.GET,
+  RPC_CHANNELS.automations.CREATE,
   RPC_CHANNELS.automations.TEST,
   RPC_CHANNELS.automations.SET_ENABLED,
   RPC_CHANNELS.automations.DUPLICATE,
@@ -382,4 +388,96 @@ export function registerAutomationsHandlers(server: RpcServer, deps: HandlerDeps
       return {}
     }
   })
+
+  // Create a new validated automation / hook matcher from the Visual Hooks Studio
+  server.handle(
+    RPC_CHANNELS.automations.CREATE,
+    async (_ctx, workspaceId: string, input: CreateAutomationHookInput): Promise<CreateAutomationHookResult> => {
+      const workspace = getWorkspaceByNameOrId(workspaceId)
+      if (!workspace) return { ok: false, error: 'Workspace not found.' }
+
+      const eventName = (input.eventName || '').trim()
+      const name = (input.name || '').trim()
+      if (!eventName || !name) {
+        return { ok: false, error: 'Event name and hook name are required.' }
+      }
+
+      let action: Record<string, unknown>
+      if (input.actionType === 'prompt') {
+        const prompt = (input.prompt || '').trim()
+        if (!prompt) return { ok: false, error: 'Prompt text is required for prompt hooks.' }
+        action = { type: 'prompt', prompt }
+      } else if (input.actionType === 'webhook') {
+        const url = (input.webhookUrl || '').trim()
+        if (!/^https?:\/\//i.test(url)) {
+          return { ok: false, error: 'Webhook URL must start with http:// or https://.' }
+        }
+        action = { type: 'webhook', url, method: 'POST', bodyFormat: 'json' }
+      } else {
+        const script = (input.scriptPath || '').trim()
+        if (!script) return { ok: false, error: 'Workspace-relative script path is required.' }
+        action = { type: 'script', script, runtime: 'bun' }
+      }
+
+      return withConfigMutex(workspace.rootPath, async () => {
+        const { resolveAutomationsConfigPath, generateShortId } = await import(
+          '@craft-agent/shared/automations/resolve-config-path'
+        )
+        const { loadAutomationsConfigLenient } = await import('@craft-agent/shared/automations')
+        const configPath = resolveAutomationsConfigPath(workspace.rootPath)
+
+        let config: AutomationsConfigJson = { version: 2, automations: {} }
+        try {
+          const raw = await readFile(configPath, 'utf-8')
+          const parsed = JSON.parse(raw)
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            config = parsed as AutomationsConfigJson
+          }
+        } catch {
+          // Initialize a fresh automations.json if absent
+        }
+
+        if (!config.automations || typeof config.automations !== 'object') {
+          config.automations = {}
+        }
+
+        const id = generateShortId()
+        const entry: Record<string, unknown> = {
+          id,
+          name,
+          enabled: input.enabled ?? true,
+          actions: [action],
+        }
+        if (input.matcher?.trim()) entry.matcher = input.matcher.trim()
+        if (input.cron?.trim()) entry.cron = input.cron.trim()
+
+        const existingList = Array.isArray(config.automations[eventName])
+          ? [...config.automations[eventName]!]
+          : []
+        existingList.push(entry)
+
+        const candidate: AutomationsConfigJson = {
+          ...config,
+          automations: {
+            ...config.automations,
+            [eventName]: existingList,
+          },
+        }
+
+        const { issues } = loadAutomationsConfigLenient(candidate)
+        const matchingIssue = issues.find(
+          (iss) => iss.id === id || (iss.event === eventName && iss.index === existingList.length - 1),
+        )
+        if (matchingIssue) {
+          return {
+            ok: false,
+            error: matchingIssue.messages.join('; ') || 'Invalid hook configuration.',
+          }
+        }
+
+        await writeFile(configPath, JSON.stringify(candidate, null, 2) + '\n', 'utf-8')
+        return { ok: true, id }
+      })
+    },
+  )
 }

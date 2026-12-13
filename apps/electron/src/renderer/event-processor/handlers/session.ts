@@ -38,6 +38,7 @@ import type {
   LLMConnectionChangedEvent,
   UserMessageEvent,
   MessageAnnotationsUpdatedEvent,
+  SessionMessagesReplacedEvent,
   SessionSharedEvent,
   SessionUnsharedEvent,
   AuthRequestEvent,
@@ -663,6 +664,37 @@ export function handleMessageAnnotationsUpdated(
         ),
       },
       streaming,
+    },
+    effects: [],
+  }
+}
+
+/**
+ * Handle session_messages_replaced - replace full message list (e.g. after Rewind).
+ */
+export function handleSessionMessagesReplaced(
+  state: SessionState,
+  event: SessionMessagesReplacedEvent
+): ProcessResult {
+  const { session } = state
+  const lastVisible = [...event.messages]
+    .reverse()
+    .find(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
+
+  return {
+    state: {
+      session: {
+        ...session,
+        messages: event.messages,
+        isProcessing: false,
+        currentStatus: undefined,
+        lastMessageAt: Date.now(),
+        lastMessageRole:
+          lastVisible?.role === 'user' || lastVisible?.role === 'assistant'
+            ? lastVisible.role
+            : undefined,
+      },
+      streaming: null,
     },
     effects: [],
   }

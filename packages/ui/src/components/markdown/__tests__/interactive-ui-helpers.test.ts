@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import {
   INTERACTIVE_UI_CHANNEL,
+  buildInspectModePostMessage,
   buildInteractiveUiDocument,
   buildStandaloneExportHtml,
   clampInteractiveUiHeight,
+  extractInteractiveUiVersions,
   getDefaultThemeSnapshot,
+  normalizeInteractiveUiVersionKey,
   parseInteractiveUiBridgeMessage,
   parseInteractiveUiSpec,
   toExportHtmlFilename,
@@ -90,6 +93,38 @@ describe('parseInteractiveUiBridgeMessage', () => {
     expect(
       parseInteractiveUiBridgeMessage({ channel: INTERACTIVE_UI_CHANNEL, instanceId: 'w1', type: 'copy', text: 'abc' }, 'w1'),
     ).toEqual({ type: 'copy', text: 'abc' })
+
+    expect(
+      parseInteractiveUiBridgeMessage(
+        {
+          channel: INTERACTIVE_UI_CHANNEL,
+          instanceId: 'w1',
+          type: 'inspect_pick',
+          element: {
+            tag: 'button',
+            selector: 'div.card > button.primary',
+            text: '开始升级',
+            styles: { fontSize: '13px', borderRadius: '8px' },
+          },
+        },
+        'w1',
+      ),
+    ).toEqual({
+      type: 'inspect_pick',
+      element: {
+        tag: 'button',
+        selector: 'div.card > button.primary',
+        text: '开始升级',
+        styles: { fontSize: '13px', borderRadius: '8px' },
+      },
+    })
+
+    expect(buildInspectModePostMessage('w1', true)).toEqual({
+      channel: INTERACTIVE_UI_CHANNEL,
+      instanceId: 'w1',
+      type: 'inspect_mode',
+      enabled: true,
+    })
   })
 
   it('rejects messages with mismatched channel or instanceId', () => {
@@ -122,5 +157,34 @@ describe('formatInteractiveUiActionMessage', () => {
     })
     expect(formatted).toContain('[部署向导] 应用到生产')
     expect(formatted).toContain('"env": "prod"')
+  })
+})
+
+describe('extractInteractiveUiVersions', () => {
+  it('groups iterative shiori-ui blocks by normalized title into v1, v2', () => {
+    const map = extractInteractiveUiVersions([
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: '初版：\n```shiori-ui\n<!-- title: 定价对比 v1 -->\n<div>v1</div>\n```',
+      },
+      {
+        id: 'm2',
+        role: 'user',
+        content: '```shiori-ui\n<!-- title: 定价对比 -->\n<div>ignored user</div>\n```',
+      },
+      {
+        id: 'm3',
+        role: 'assistant',
+        content: '改版：\n```shiori-ui\n<!-- title: 定价对比 v2 -->\n<div>v2</div>\n```',
+      },
+    ])
+    const key = normalizeInteractiveUiVersionKey('定价对比')
+    const versions = map.get(key)
+    expect(versions).toHaveLength(2)
+    expect(versions![0]!.version).toBe(1)
+    expect(versions![0]!.html).toContain('<div>v1</div>')
+    expect(versions![1]!.version).toBe(2)
+    expect(versions![1]!.html).toContain('<div>v2</div>')
   })
 })
