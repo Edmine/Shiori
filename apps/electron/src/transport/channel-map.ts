@@ -398,6 +398,10 @@ export const CHANNEL_MAP = {
   readProjectFile: invoke(RPC_CHANNELS.fs.READ_PROJECT_FILE),
   getProjectScripts: invoke(RPC_CHANNELS.fs.GET_PROJECT_SCRIPTS),
 
+  // User-Level Pi Extensions
+  getUserExtensionsStatus: invoke(RPC_CHANNELS.extensions.GET_STATUS),
+  reloadUserExtensions: invoke(RPC_CHANNELS.extensions.RELOAD),
+
   // PR watcher (Coding mode chat-header chip)
   prWatchSubscribe: invoke(RPC_CHANNELS.prWatch.SUBSCRIBE),
   prWatchUnsubscribe: invoke(RPC_CHANNELS.prWatch.UNSUBSCRIBE),

@@ -102,12 +102,24 @@ export interface SessionTokenUsage {
   costUsd: number;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
+  /** Cumulative billed input tokens across all turns in this session (includes cache reads/writes). */
+  billedInputTokens?: number;
+  /** Cumulative cache-read tokens across all turns in this session. */
+  billedCacheReadTokens?: number;
+  /** Cumulative cache-creation tokens across all turns in this session. */
+  billedCacheCreationTokens?: number;
   /** Model's context window size in tokens (from SDK modelUsage) */
   contextWindow?: number;
   /** Current occupancy, independent from billable/cumulative token counters. */
   contextUsage?: ContextUsageSnapshot;
-  /** Backend running totals already counted into costUsd/outputTokens (see AgentEventUsage.runningTotals). */
-  lastRunningTotals?: { costUsd: number; outputTokens: number };
+  /** Backend running totals already counted into cumulative usage (see AgentEventUsage.runningTotals). */
+  lastRunningTotals?: {
+    costUsd: number;
+    outputTokens: number;
+    inputTokens?: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
+  };
 }
 
 /**

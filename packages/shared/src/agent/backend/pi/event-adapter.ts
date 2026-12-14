@@ -125,8 +125,11 @@ export class PiEventAdapter extends BaseEventAdapter {
 
   // Track last usage for emitting with complete event
   private lastUsage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost: { total: number } } | undefined;
-  // Output and cost of every assistant message in the turn (lastUsage holds only the final call)
+  // Output, input, cache, and cost of every assistant message in the turn (lastUsage holds only the final call)
   private turnOutputTokens = 0;
+  private turnInputTokens = 0;
+  private turnCacheReadTokens = 0;
+  private turnCacheCreationTokens = 0;
   private turnCostUsd = 0;
 
   // ============================================================
@@ -366,6 +369,9 @@ export class PiEventAdapter extends BaseEventAdapter {
     this.subTurnCounter = 0;
     this.messageSubTurnId = null;
     this.turnOutputTokens = 0;
+    this.turnInputTokens = 0;
+    this.turnCacheReadTokens = 0;
+    this.turnCacheCreationTokens = 0;
     this.turnCostUsd = 0;
     // A new Craft turn can only start once the previous queue completed (or
     // was force-aborted), so any recovery state left here is stale.
@@ -473,6 +479,9 @@ export class PiEventAdapter extends BaseEventAdapter {
               outputTokens: this.turnOutputTokens,
               cacheReadTokens: this.lastUsage.cacheRead,
               cacheCreationTokens: this.lastUsage.cacheWrite,
+              ...(this.turnInputTokens > 0 ? { billedInputTokens: this.turnInputTokens } : {}),
+              ...(this.turnCacheReadTokens > 0 ? { billedCacheReadTokens: this.turnCacheReadTokens } : {}),
+              ...(this.turnCacheCreationTokens > 0 ? { billedCacheCreationTokens: this.turnCacheCreationTokens } : {}),
               costUsd: this.turnCostUsd,
               contextWindow: this.contextWindow,
             },
@@ -615,9 +624,15 @@ export class PiEventAdapter extends BaseEventAdapter {
         // Emit usage_update if the assistant message includes token usage
         if (msg.usage && typeof msg.usage.input === 'number') {
           this.lastUsage = msg.usage;
+          const stepCacheRead = msg.usage.cacheRead || 0;
+          const stepCacheWrite = msg.usage.cacheWrite || 0;
+          const stepTotalInput = msg.usage.input + stepCacheRead + stepCacheWrite;
           this.turnOutputTokens += msg.usage.output || 0;
+          this.turnInputTokens += stepTotalInput;
+          this.turnCacheReadTokens += stepCacheRead;
+          this.turnCacheCreationTokens += stepCacheWrite;
           this.turnCostUsd += msg.usage.cost?.total || 0;
-          const inputTokens = msg.usage.input + (msg.usage.cacheRead || 0);
+          const inputTokens = msg.usage.input + stepCacheRead;
           yield {
             type: 'usage_update',
             usage: {

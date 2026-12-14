@@ -178,6 +178,8 @@ type InboundMessage =
   | { type: 'set_thinking_level'; level: string }
   | { type: 'compact'; id: string; customInstructions?: string }
   | { type: 'set_auto_compaction'; id: string; enabled: boolean }
+  | { type: 'get_extensions'; id: string }
+  | { type: 'reload_extensions'; id: string }
   | RuntimeConfigUpdateMessage
   | { type: 'steer'; message: string }
   | { type: 'token_update'; piAuth: { provider: string; credential: PiCredential } }
@@ -249,6 +251,16 @@ interface OutboundRuntimeConfigUpdateResult {
   updated: boolean;
   errorMessage?: string;
 }
+interface OutboundExtensionsResult {
+  type: 'extensions_result';
+  id: string;
+  success: boolean;
+  agentDir: string;
+  extensions: Array<{ path: string; commands: string[] }>;
+  warnings: Array<{ path: string; message: string }>;
+  errors: Array<{ path: string; message: string }>;
+  errorMessage?: string;
+}
 interface OutboundSessionIdUpdate { type: 'session_id_update'; sessionId: string }
 interface OutboundError { type: 'error'; message: string; code?: string; id?: string }
 
@@ -264,6 +276,7 @@ type OutboundMessage =
   | OutboundCompactResult
   | OutboundSetAutoCompactionResult
   | OutboundRuntimeConfigUpdateResult
+  | OutboundExtensionsResult
   | OutboundSessionIdUpdate
   | PiLargeResultGateRequest
   | OutboundError;
@@ -707,7 +720,8 @@ async function ensureSession(): Promise<AgentSession> {
   // user's working directory and writes to `<agentDir>/settings.json`.
   const settingsManager = createCraftSettingsManager('main', { autoCompactWindow: initConfig.autoCompactWindow });
   // Resource isolation: never resolve extensions/skills from ~/.pi/agent.
-  const agentDir = resolveCraftAgentDir(initConfig);
+  // Main sessions opt into `<config>/agent` only when that directory exists.
+  const agentDir = resolveCraftAgentDir({ ...initConfig, purpose: 'main' });
   const sessionOptions: CreateAgentSessionOptions = {
     cwd,
     agentDir,
@@ -1123,7 +1137,7 @@ async function queryLlm(
     // session plus the system-prompt override.
     const ephemeralSettings = createCraftSettingsManager('ephemeral');
     const ephemeralPromptOverride = createSystemPromptOverride();
-    const ephemeralAgentDir = resolveCraftAgentDir(initConfig!);
+    const ephemeralAgentDir = resolveCraftAgentDir({ ...initConfig!, purpose: 'ephemeral' });
     const ephemeralOptions: CreateAgentSessionOptions = {
       cwd: resolvedCwd(),
       agentDir: ephemeralAgentDir,
@@ -1664,6 +1678,87 @@ async function handleEnsureSessionReady(msg: Extract<InboundMessage, { type: 'en
   });
 }
 
+function collectLoadedExtensionsSnapshot(session: AgentSession): {
+  agentDir: string;
+  extensions: Array<{ path: string; commands: string[] }>;
+  warnings: Array<{ path: string; message: string }>;
+  errors: Array<{ path: string; message: string }>;
+} {
+  const result = session.resourceLoader.getExtensions();
+  const extensions = result.extensions
+    .filter((ext) => !ext.path.startsWith('<inline:'))
+    .map((ext) => ({
+      path: ext.path,
+      commands: Array.from(ext.commands.keys()),
+    }));
+  const warnings = (result.warnings ?? []).map((w: { path: string; warning?: string; message?: string }) => ({
+    path: w.path,
+    message: w.warning ?? w.message ?? 'Unknown warning',
+  }));
+  const errors = result.errors.map((e: { path: string; error?: string; message?: string }) => ({
+    path: e.path,
+    message: e.error ?? e.message ?? 'Unknown error',
+  }));
+  return {
+    agentDir: resolveCraftAgentDir({ ...(initConfig ?? {}), purpose: 'main' }),
+    extensions,
+    warnings,
+    errors,
+  };
+}
+
+async function handleGetExtensions(msg: Extract<InboundMessage, { type: 'get_extensions' }>): Promise<void> {
+  try {
+    const session = piSession ?? (await ensureSession());
+    const snap = collectLoadedExtensionsSnapshot(session);
+    send({
+      type: 'extensions_result',
+      id: msg.id,
+      success: true,
+      ...snap,
+    });
+  } catch (err) {
+    send({
+      type: 'extensions_result',
+      id: msg.id,
+      success: false,
+      agentDir: resolveCraftAgentDir({ ...(initConfig ?? {}), purpose: 'main' }),
+      extensions: [],
+      warnings: [],
+      errors: [],
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function handleReloadExtensions(msg: Extract<InboundMessage, { type: 'reload_extensions' }>): Promise<void> {
+  try {
+    const session = piSession ?? (await ensureSession());
+    // Must call session.reload() (not just resourceLoader.reload()) so the SDK
+    // cleanly shuts down and invalidates the old ExtensionRunner before re-binding.
+    await session.reload();
+    const snap = collectLoadedExtensionsSnapshot(session);
+    debugLog(`Reloaded Pi extensions: ${snap.extensions.length} loaded, ${snap.errors.length} error(s)`);
+    send({
+      type: 'extensions_result',
+      id: msg.id,
+      success: true,
+      ...snap,
+    });
+  } catch (err) {
+    send({
+      type: 'extensions_result',
+      id: msg.id,
+      success: false,
+      agentDir: resolveCraftAgentDir({ ...(initConfig ?? {}), purpose: 'main' }),
+      extensions: [],
+      warnings: [],
+      errors: [],
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
 async function handleCompact(msg: Extract<InboundMessage, { type: 'compact' }>): Promise<void> {
   const epoch = compactionEpoch;
   const startedAt = Date.now();
@@ -1947,6 +2042,14 @@ async function processMessage(msg: InboundMessage): Promise<void> {
 
     case 'set_auto_compaction':
       await handleSetAutoCompaction(msg);
+      break;
+
+    case 'get_extensions':
+      await handleGetExtensions(msg);
+      break;
+
+    case 'reload_extensions':
+      await handleReloadExtensions(msg);
       break;
 
     case 'update_runtime_config':

@@ -101,6 +101,9 @@ export interface Session {
     costUsd: number
     cacheReadTokens?: number
     cacheCreationTokens?: number
+    billedInputTokens?: number
+    billedCacheReadTokens?: number
+    billedCacheCreationTokens?: number
     /** Model's context window size in tokens (from SDK modelUsage) */
     contextWindow?: number
     contextUsage?: ContextUsageSnapshot

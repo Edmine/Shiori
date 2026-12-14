@@ -388,14 +388,24 @@ export function TelemetryHooksDialog({
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
-                      <span>累计成本</span>
+                      <span>{telemetry.totalCostUsd > 0 ? '实报累计成本' : '账单成本'}</span>
                       <DollarSign className="size-3.5 text-accent" />
                     </div>
                     <div className="text-xl font-semibold font-mono tabular-nums text-foreground">
-                      {formatUsd(telemetry.totalCostUsd)}
+                      {telemetry.totalCostUsd > 0
+                        ? formatUsd(telemetry.totalCostUsd)
+                        : telemetry.estimatedReferenceCostUsd > 0
+                          ? `~${formatUsd(telemetry.estimatedReferenceCostUsd)}`
+                          : '$0.00'}
                     </div>
                     <div className="text-[11px] text-tertiary">
-                      共统计 {telemetry.sessionCount} 个会话
+                      {telemetry.totalCostUsd > 0 && telemetry.estimatedReferenceCostUsd > 0
+                        ? `另含未计费参考 ~${formatUsd(telemetry.estimatedReferenceCostUsd)}`
+                        : telemetry.totalCostUsd === 0 && telemetry.estimatedReferenceCostUsd > 0
+                          ? '中转未回传计费 · 按官方价折算参考'
+                          : telemetry.hasUnbilledSessions
+                            ? `免费额度/自定义中转 · ${telemetry.sessionCount} 会话`
+                            : `共统计 ${telemetry.sessionCount} 个会话`}
                     </div>
                   </div>
 
@@ -421,28 +431,40 @@ export function TelemetryHooksDialog({
                       {telemetry.cacheHitPercent !== null ? `${telemetry.cacheHitPercent}%` : '—'}
                     </div>
                     <div className="text-[11px] text-tertiary font-mono">
-                      命中 {formatCompactNum(telemetry.totalCacheReadTokens)} tokens
+                      命中 {formatCompactNum(telemetry.totalCacheReadTokens)} / {formatCompactNum(telemetry.totalInputTokens)}
                     </div>
                   </div>
 
                   <div className="rounded-lg border border-subtle bg-raised p-3 space-y-1">
                     <div className="flex items-center justify-between text-[11px] text-tertiary">
-                      <span>缓存估算节省</span>
+                      <span>缓存复用量</span>
                       <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
                     </div>
                     <div className="text-xl font-semibold font-mono tabular-nums text-foreground">
-                      ~{formatUsd(telemetry.estimatedCacheSavingsUsd)}
+                      {telemetry.estimatedCacheSavingsUsd > 0
+                        ? `~${formatUsd(telemetry.estimatedCacheSavingsUsd)}`
+                        : formatCompactNum(telemetry.totalCacheReadTokens)}
                     </div>
                     <div className="text-[11px] text-tertiary">
-                      基于缓存读取 90% 折扣估算
+                      {telemetry.estimatedCacheSavingsUsd > 0
+                        ? `按各模型缓存价差折算 (${formatCompactNum(telemetry.totalCacheReadTokens)} tok)`
+                        : '免费/无官方定价模型 · 减少首字延迟'}
                     </div>
                   </div>
                 </div>
 
+                {telemetry.hasSnapshotOnlySessions && (
+                  <div className="rounded-lg border border-subtle bg-sunken/50 px-3 py-2 text-[11px] text-tertiary">
+                    统计口径说明：部分早期历史会话仅保留了末轮上下文输入快照；自本版本起的新对话轮次将按每步 API 调用精确累计全部输入与缓存，并按真实日期写入每日账本。
+                  </div>
+                )}
+
                 {/* 14-Day Daily Bar Chart */}
                 <div className="rounded-lg border border-subtle bg-raised p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-foreground">近 14 天每日 Token 趋势</span>
+                    <span className="text-xs font-semibold text-foreground">
+                      近 14 天每日 Token 趋势{telemetry.usesDailyLedger ? '（按日精确账本）' : ''}
+                    </span>
                     <span className="text-[11px] text-tertiary">悬停柱状条查看当日明细</span>
                   </div>
                   <div className="flex h-28 items-end gap-1.5 pt-2">
@@ -490,7 +512,13 @@ export function TelemetryHooksDialog({
                                 {row.model}
                               </span>
                               <span className="shrink-0 font-mono tabular-nums text-tertiary">
-                                {formatCompactNum(row.totalTokens)} · {formatUsd(row.costUsd)}
+                                {formatCompactNum(row.totalTokens)}
+                                {row.cacheHitPercent !== null ? ` · 缓存 ${row.cacheHitPercent}%` : ''}
+                                {row.costUsd > 0
+                                  ? ` · ${formatUsd(row.costUsd)}`
+                                  : row.estimatedReferenceCostUsd > 0
+                                    ? ` · ~${formatUsd(row.estimatedReferenceCostUsd)}`
+                                    : ''}
                               </span>
                             </div>
                             <div className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/[0.07]">
@@ -515,10 +543,16 @@ export function TelemetryHooksDialog({
                           <div key={s.id} className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
                             <div className="min-w-0">
                               <div className="truncate font-medium text-foreground">{s.name}</div>
-                              <div className="truncate font-mono text-[10.5px] text-tertiary">{s.model}</div>
+                              <div className="truncate font-mono text-[10.5px] text-tertiary">
+                                {s.model}
+                                {s.cacheHitPercent !== null ? ` · 缓存 ${s.cacheHitPercent}%` : ''}
+                                {s.isSnapshotOnly ? ' · 末轮快照' : ''}
+                              </div>
                             </div>
                             <div className="shrink-0 text-right font-mono tabular-nums">
-                              <div className="text-foreground">{formatUsd(s.costUsd)}</div>
+                              <div className="text-foreground">
+                                {s.costUsd > 0 ? formatUsd(s.costUsd) : '—'}
+                              </div>
                               <div className="text-[10.5px] text-tertiary">{formatCompactNum(s.totalTokens)}</div>
                             </div>
                           </div>

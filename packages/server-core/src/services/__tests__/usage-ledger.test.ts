@@ -1,0 +1,70 @@
+import { describe, expect, it, afterEach } from 'bun:test'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  formatLedgerDate,
+  loadDailyUsageLedger,
+  recordDailyUsageDelta,
+} from '../usage-ledger'
+
+const tempDirs: string[] = []
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    await rm(tempDirs.pop()!, { recursive: true, force: true }).catch(() => {})
+  }
+})
+
+describe('usage-ledger service', () => {
+  it('records and serializes concurrent per-day usage deltas without losing entries', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'shiori-ledger-'))
+    tempDirs.push(root)
+
+    const day1 = new Date('2026-12-13T10:00:00Z').getTime()
+    const day2 = new Date('2026-12-14T10:00:00Z').getTime()
+
+    await Promise.all([
+      recordDailyUsageDelta(root, {
+        sessionId: 'sess-a',
+        inputTokens: 1000,
+        outputTokens: 200,
+        cacheReadTokens: 800,
+        cacheCreationTokens: 0,
+        costUsd: 0.05,
+        timestamp: day1,
+      }),
+      recordDailyUsageDelta(root, {
+        sessionId: 'sess-b',
+        inputTokens: 2000,
+        outputTokens: 300,
+        cacheReadTokens: 1500,
+        cacheCreationTokens: 100,
+        costUsd: 0.1,
+        timestamp: day1,
+      }),
+      recordDailyUsageDelta(root, {
+        sessionId: 'sess-a',
+        inputTokens: 500,
+        outputTokens: 50,
+        cacheReadTokens: 400,
+        cacheCreationTokens: 0,
+        costUsd: 0.02,
+        timestamp: day2,
+      }),
+    ])
+
+    const loaded = await loadDailyUsageLedger(root)
+    const k1 = formatLedgerDate(day1)
+    const k2 = formatLedgerDate(day2)
+
+    expect(loaded[k1]?.inputTokens).toBe(3000)
+    expect(loaded[k1]?.outputTokens).toBe(500)
+    expect(loaded[k1]?.cacheReadTokens).toBe(2300)
+    expect(loaded[k1]?.costUsd).toBeCloseTo(0.15, 5)
+    expect(loaded[k1]?.sessionIds.sort()).toEqual(['sess-a', 'sess-b'])
+
+    expect(loaded[k2]?.inputTokens).toBe(500)
+    expect(loaded[k2]?.sessionIds).toEqual(['sess-a'])
+  })
+})

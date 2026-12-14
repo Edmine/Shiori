@@ -160,6 +160,13 @@ interface PendingEphemeralRequest<T> {
   timeout: ReturnType<typeof setTimeout>;
 }
 
+export interface PiExtensionsSnapshot {
+  agentDir: string;
+  extensions: Array<{ path: string; commands: string[] }>;
+  warnings: Array<{ path: string; message: string }>;
+  errors: Array<{ path: string; message: string }>;
+}
+
 /**
  * Backend implementation using the Pi coding agent SDK via subprocess.
  *
@@ -334,6 +341,12 @@ export class PiAgent extends BaseAgent {
   // Pending auto-compaction toggle requests
   private pendingAutoCompactionToggles: Map<string, {
     resolve: (enabled: boolean) => void;
+    reject: (error: Error) => void;
+  }> = new Map();
+
+  // Pending get_extensions / reload_extensions requests
+  private pendingExtensionRequests: Map<string, {
+    resolve: (result: PiExtensionsSnapshot) => void;
     reject: (error: Error) => void;
   }> = new Map();
 
@@ -1055,6 +1068,10 @@ export class PiAgent extends BaseAgent {
         this.handleRuntimeConfigUpdateResult(msg);
         break;
 
+      case 'extensions_result':
+        this.handleExtensionsResult(msg);
+        break;
+
       case 'session_id_update':
         // Pi session ID changed
         if (msg.sessionId) {
@@ -1133,6 +1150,10 @@ export class PiAgent extends BaseAgent {
         for (const [id, pending] of this.pendingRuntimeConfigUpdates) {
           pending.reject(new Error(rawMessage));
           this.pendingRuntimeConfigUpdates.delete(id);
+        }
+        for (const [id, pending] of this.pendingExtensionRequests) {
+          pending.reject(new Error(rawMessage));
+          this.pendingExtensionRequests.delete(id);
         }
 
         // Suppress repeated identical errors to prevent a broken subprocess
@@ -1799,6 +1820,71 @@ export class PiAgent extends BaseAgent {
     });
   }
 
+  private handleExtensionsResult(msg: Record<string, unknown>): void {
+    const id = msg.id as string;
+    const pending = this.pendingExtensionRequests.get(id);
+    if (!pending) return;
+    this.pendingExtensionRequests.delete(id);
+
+    if (!msg.success) {
+      pending.reject(new Error(String(msg.errorMessage || 'Extension request failed')));
+      return;
+    }
+
+    pending.resolve({
+      agentDir: String(msg.agentDir || ''),
+      extensions: Array.isArray(msg.extensions)
+        ? (msg.extensions as Array<{ path: string; commands: string[] }>)
+        : [],
+      warnings: Array.isArray(msg.warnings)
+        ? (msg.warnings as Array<{ path: string; message: string }>)
+        : [],
+      errors: Array.isArray(msg.errors)
+        ? (msg.errors as Array<{ path: string; message: string }>)
+        : [],
+    });
+  }
+
+  /**
+   * Inspect loaded Pi extensions on an already-running subprocess (does not spawn a new process).
+   */
+  async getLoadedExtensions(): Promise<PiExtensionsSnapshot | null> {
+    if (!this.subprocess || !this.subprocessReady) return null;
+    return this.requestExtensionsOp('get_extensions');
+  }
+
+  /**
+   * Hot-reload Pi extensions on an already-running subprocess via `session.reload()`.
+   */
+  async reloadExtensions(): Promise<PiExtensionsSnapshot | null> {
+    if (!this.subprocess || !this.subprocessReady) return null;
+    return this.requestExtensionsOp('reload_extensions');
+  }
+
+  private requestExtensionsOp(type: 'get_extensions' | 'reload_extensions'): Promise<PiExtensionsSnapshot> {
+    const id = `${type}-${++this.rpcIdCounter}`;
+    const timeoutMs = 15_000;
+    return new Promise<PiExtensionsSnapshot>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingExtensionRequests.delete(id);
+        reject(new Error(`${type} timed out after ${Math.floor(timeoutMs / 1000)}s`));
+      }, timeoutMs);
+
+      this.pendingExtensionRequests.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+
+      this.send({ type, id });
+    });
+  }
+
   /**
    * Handle set_auto_compaction_result from subprocess.
    */
@@ -1907,6 +1993,11 @@ export class PiAgent extends BaseAgent {
       pending.reject(new Error(unexpectedExitMessage));
     }
     this.pendingRuntimeConfigUpdates.clear();
+
+    for (const [, pending] of this.pendingExtensionRequests) {
+      pending.reject(new Error(unexpectedExitMessage));
+    }
+    this.pendingExtensionRequests.clear();
 
     // Reject all pending tool executions
     for (const [, pending] of this.pendingToolExecutions) {

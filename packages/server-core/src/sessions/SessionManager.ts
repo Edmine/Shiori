@@ -5,7 +5,7 @@ import { RemoteBrowserPaneManager } from './RemoteBrowserPaneManager'
 import { validateFilePath, getWorkspaceAllowedDirs } from '@craft-agent/server-core/handlers'
 import { createScopedLogger, CONSOLE_LOGGER, type PlatformServices, type Logger } from '@craft-agent/server-core/runtime'
 import { basename, dirname, join } from 'path'
-import { existsSync } from 'fs'
+import { existsSync, readdirSync, statSync } from 'fs'
 import { readFile, writeFile, mkdir } from 'fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, setGuardedModeActiveResolver, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
@@ -32,12 +32,19 @@ import {
   restoreGitTreeSnapshot,
   saveSessionCheckpoints,
 } from '../services/checkpoints'
+import { recordDailyUsageDelta } from '../services/usage-ledger'
 import type {
   SessionCheckpoint,
   RewindMode,
   RewindPreviewResult,
   RewindResult,
+  UserExtensionsStatus,
+  UserExtensionEntry,
+  UserExtensionDiagnostic,
+  ReloadExtensionsResult,
 } from '@craft-agent/shared/protocol'
+import { resolveConfigDir } from '@craft-agent/shared/config/paths'
+import type { PiExtensionsSnapshot } from '@craft-agent/shared/agent/pi-agent'
 import { isValidWorkingDirectory } from '../utils/path-validation'
 import { InitGate } from '@craft-agent/server-core/domain'
 import { i18n } from '@craft-agent/shared/i18n'
@@ -787,12 +794,21 @@ interface ManagedSession {
     costUsd: number
     cacheReadTokens?: number
     cacheCreationTokens?: number
+    billedInputTokens?: number
+    billedCacheReadTokens?: number
+    billedCacheCreationTokens?: number
     /** Model's context window size in tokens (from SDK modelUsage) */
     contextWindow?: number
     /** Current occupancy, separate from cumulative/billable counters. */
     contextUsage?: ContextUsageSnapshot
-    /** Backend running totals already counted into costUsd/outputTokens (see `addTurnUsage`). */
-    lastRunningTotals?: { costUsd: number; outputTokens: number }
+    /** Backend running totals already counted into cumulative usage (see `addTurnUsage`). */
+    lastRunningTotals?: {
+      costUsd: number
+      outputTokens: number
+      inputTokens?: number
+      cacheReadTokens?: number
+      cacheCreationTokens?: number
+    }
   }
   // Session status (user-controlled) - determines open vs closed
   // Dynamic status ID referencing workspace status config
@@ -9896,15 +9912,23 @@ ${formatted.join('\n\n')}
           // inputTokens = current context size (full conversation sent this turn), NOT accumulated
           // Each API call sends the full conversation history, so we use the latest value
           managed.tokenUsage.inputTokens = event.usage.inputTokens
-          // outputTokens and costUsd are accumulated across all turns (total session usage)
-          addTurnUsage(managed.tokenUsage, event.usage)
-          managed.tokenUsage.totalTokens = managed.tokenUsage.inputTokens + managed.tokenUsage.outputTokens
-          // Cache tokens reflect current state, not accumulated
+          // outputTokens, costUsd, and billedInput/Cache counters are accumulated across all turns
+          const turnDelta = addTurnUsage(managed.tokenUsage, event.usage)
+          const effectiveTotalInput = managed.tokenUsage.billedInputTokens ?? managed.tokenUsage.inputTokens
+          managed.tokenUsage.totalTokens = effectiveTotalInput + managed.tokenUsage.outputTokens
+          // Cache tokens reflect current state (for header context display), while billedCache* accumulate
           managed.tokenUsage.cacheReadTokens = event.usage.cacheReadTokens ?? 0
           managed.tokenUsage.cacheCreationTokens = event.usage.cacheCreationTokens ?? 0
           // Update context window (use latest value - may change if model switches)
           if (event.usage.contextWindow) {
             managed.tokenUsage.contextWindow = event.usage.contextWindow
+          }
+          // Persist accurate per-day incremental ledger entry (non-blocking)
+          if (!managed.hidden) {
+            void recordDailyUsageDelta(managed.workspace.rootPath, {
+              sessionId: managed.id,
+              ...turnDelta,
+            }).catch((err) => sessionLog.warn('Failed to record daily usage ledger:', err))
           }
         }
         break
@@ -10866,6 +10890,139 @@ ${formatted.join('\n\n')}
       messagesRemoved,
       backupCheckpointId,
       restoredPromptText,
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // User-Level Pi Extensions (Inspection & Hot Reload)
+  // ---------------------------------------------------------------------------
+
+  private discoverDiskUserExtensions(agentDir: string): UserExtensionEntry[] {
+    const extRoot = join(agentDir, 'extensions')
+    if (!existsSync(extRoot)) return []
+    const entries: UserExtensionEntry[] = []
+    try {
+      const items = readdirSync(extRoot, { withFileTypes: true })
+      for (const item of items) {
+        if (item.name.startsWith('.') || item.name === 'node_modules') continue
+        const fullPath = join(extRoot, item.name)
+        if (item.isFile() && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(item.name)) {
+          entries.push({ path: fullPath, name: item.name, commands: [], loaded: false })
+        } else if (item.isDirectory()) {
+          entries.push({ path: fullPath, name: item.name, commands: [], loaded: false })
+        }
+      }
+    } catch {
+      // Non-fatal: unreadable directory
+    }
+    return entries.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  private getActivePiAgents(): Array<{
+    getLoadedExtensions: () => Promise<PiExtensionsSnapshot | null>
+    reloadExtensions: () => Promise<PiExtensionsSnapshot | null>
+  }> {
+    const agents: Array<{
+      getLoadedExtensions: () => Promise<PiExtensionsSnapshot | null>
+      reloadExtensions: () => Promise<PiExtensionsSnapshot | null>
+    }> = []
+    for (const managed of this.sessions.values()) {
+      const a = managed.agent as unknown as {
+        getLoadedExtensions?: () => Promise<PiExtensionsSnapshot | null>
+        reloadExtensions?: () => Promise<PiExtensionsSnapshot | null>
+      } | undefined
+      if (a && typeof a.getLoadedExtensions === 'function' && typeof a.reloadExtensions === 'function') {
+        agents.push({
+          getLoadedExtensions: () => a.getLoadedExtensions!(),
+          reloadExtensions: () => a.reloadExtensions!(),
+        })
+      }
+    }
+    return agents
+  }
+
+  private mergeExtensionSnapshots(snapshots: PiExtensionsSnapshot[]): UserExtensionsStatus {
+    const configDir = resolveConfigDir()
+    const agentDir = join(configDir, 'agent')
+    let exists = false
+    try {
+      exists = existsSync(agentDir) && statSync(agentDir).isDirectory()
+    } catch {
+      exists = false
+    }
+    const disabledByEnv = process.env.SHIORI_DISABLE_EXTENSIONS === '1'
+
+    const byPath = new Map<string, UserExtensionEntry>()
+    if (exists) {
+      for (const diskEntry of this.discoverDiskUserExtensions(agentDir)) {
+        byPath.set(diskEntry.path, diskEntry)
+      }
+    }
+
+    const warningMap = new Map<string, UserExtensionDiagnostic>()
+    const errorMap = new Map<string, UserExtensionDiagnostic>()
+
+    for (const snap of snapshots) {
+      for (const ext of snap.extensions) {
+        const existing = byPath.get(ext.path)
+        const mergedCommands = Array.from(new Set([...(existing?.commands ?? []), ...ext.commands])).sort()
+        byPath.set(ext.path, {
+          path: ext.path,
+          name: existing?.name || basename(ext.path),
+          commands: mergedCommands,
+          loaded: true,
+        })
+      }
+      for (const w of snap.warnings) {
+        warningMap.set(`${w.path}::${w.message}`, { path: w.path, message: w.message, severity: 'warning' })
+      }
+      for (const e of snap.errors) {
+        errorMap.set(`${e.path}::${e.message}`, { path: e.path, message: e.message, severity: 'error' })
+      }
+    }
+
+    return {
+      agentDir,
+      configDir,
+      exists,
+      disabledByEnv,
+      activePiSessions: snapshots.length,
+      extensions: Array.from(byPath.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      warnings: Array.from(warningMap.values()),
+      errors: Array.from(errorMap.values()),
+    }
+  }
+
+  async getUserExtensionsStatus(): Promise<UserExtensionsStatus> {
+    const piAgents = this.getActivePiAgents()
+    const settled = await Promise.all(
+      piAgents.map((a) => a.getLoadedExtensions().catch(() => null)),
+    )
+    const snapshots = settled.filter((s): s is PiExtensionsSnapshot => s !== null)
+    return this.mergeExtensionSnapshots(snapshots)
+  }
+
+  async reloadUserExtensions(): Promise<ReloadExtensionsResult> {
+    const piAgents = this.getActivePiAgents()
+    try {
+      const settled = await Promise.all(
+        piAgents.map((a) => a.reloadExtensions().catch(() => null)),
+      )
+      const snapshots = settled.filter((s): s is PiExtensionsSnapshot => s !== null)
+      const status = this.mergeExtensionSnapshots(snapshots)
+      return {
+        ok: true,
+        reloadedSessions: snapshots.length,
+        status,
+      }
+    } catch (err) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        reloadedSessions: 0,
+        status,
+        error: err instanceof Error ? err.message : String(err),
+      }
     }
   }
 

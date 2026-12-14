@@ -556,6 +556,12 @@ export interface AgentEventUsage {
   outputTokens: number;
   cacheReadTokens?: number;
   cacheCreationTokens?: number;
+  /** Cumulative billed input tokens across all API calls in this turn (including cache tokens) */
+  billedInputTokens?: number;
+  /** Cumulative cache-read tokens across all API calls in this turn */
+  billedCacheReadTokens?: number;
+  /** Cumulative cache-creation tokens across all API calls in this turn */
+  billedCacheCreationTokens?: number;
   costUsd?: number;
   /** Model's context window size in tokens (from SDK modelUsage) */
   contextWindow?: number;
@@ -565,7 +571,13 @@ export interface AgentEventUsage {
    * session, so consumers add the change since the last totals instead of summing; when present
    * they replace `costUsd`/`outputTokens` for cumulative accounting.
    */
-  runningTotals?: { costUsd: number; outputTokens: number };
+  runningTotals?: {
+    costUsd: number;
+    outputTokens: number;
+    inputTokens?: number;
+    cacheReadTokens?: number;
+    cacheCreationTokens?: number;
+  };
 }
 
 /**

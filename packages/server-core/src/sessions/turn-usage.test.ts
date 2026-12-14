@@ -18,7 +18,7 @@ describe('addTurnUsage', () => {
     const usage: CumulativeUsage = { outputTokens: 0, costUsd: 0 }
     addTurnUsage(usage, { inputTokens: 1000, outputTokens: 300, costUsd: 0.25 })
     addTurnUsage(usage, { inputTokens: 1200, outputTokens: 200, costUsd: 0.5 })
-    expect(usage).toEqual({ outputTokens: 500, costUsd: 0.75 })
+    expect(usage).toEqual({ outputTokens: 500, costUsd: 0.75, billedInputTokens: 2200 })
   })
 
   it('adds only the change in running totals, so earlier turns are not counted again', () => {

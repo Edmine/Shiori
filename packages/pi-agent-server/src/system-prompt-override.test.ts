@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,7 +78,23 @@ describe('createSystemPromptOverride', () => {
 
 describe('createCraftResourceLoader', () => {
   const dirs: string[] = [];
+  let savedShioriConfigDir: string | undefined;
+  let savedCraftConfigDir: string | undefined;
+
+  beforeEach(() => {
+    savedShioriConfigDir = process.env.SHIORI_CONFIG_DIR;
+    savedCraftConfigDir = process.env.CRAFT_CONFIG_DIR;
+    const isolatedCfg = mkdtempSync(join(tmpdir(), 'craft-pi-cfg-'));
+    dirs.push(isolatedCfg);
+    process.env.SHIORI_CONFIG_DIR = isolatedCfg;
+    delete process.env.CRAFT_CONFIG_DIR;
+  });
+
   afterEach(() => {
+    if (savedShioriConfigDir === undefined) delete process.env.SHIORI_CONFIG_DIR;
+    else process.env.SHIORI_CONFIG_DIR = savedShioriConfigDir;
+    if (savedCraftConfigDir === undefined) delete process.env.CRAFT_CONFIG_DIR;
+    else process.env.CRAFT_CONFIG_DIR = savedCraftConfigDir;
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 

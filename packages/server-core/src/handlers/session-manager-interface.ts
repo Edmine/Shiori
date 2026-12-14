@@ -30,6 +30,8 @@ import type {
   RewindMode,
   RewindPreviewResult,
   RewindResult,
+  UserExtensionsStatus,
+  ReloadExtensionsResult,
 } from '@craft-agent/shared/protocol'
 import type { SessionBundle, DispatchMode } from '@craft-agent/shared/sessions'
 import type { EventSink } from '../transport'
@@ -347,6 +349,13 @@ export interface ISessionManager {
   createManualCheckpoint(sessionId: string, label?: string): Promise<SessionCheckpoint>
   previewRewind(sessionId: string, checkpointId: string): Promise<RewindPreviewResult>
   rewindToCheckpoint(sessionId: string, checkpointId: string, mode: RewindMode): Promise<RewindResult>
+
+  // ---------------------------------------------------------------------------
+  // User-Level Pi Extensions
+  // ---------------------------------------------------------------------------
+
+  getUserExtensionsStatus(): Promise<UserExtensionsStatus>
+  reloadUserExtensions(): Promise<ReloadExtensionsResult>
 }
 
 /**

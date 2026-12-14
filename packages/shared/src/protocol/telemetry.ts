@@ -10,7 +10,12 @@ export interface ModelTelemetryRow {
   cacheReadTokens: number
   cacheCreationTokens: number
   totalTokens: number
+  /** Weighted cache hit percentage for this model (0..100, or null when no cache telemetry) */
+  cacheHitPercent: number | null
+  /** Provider-reported billed cost in USD */
   costUsd: number
+  /** Reference cost in USD using known official list pricing (for unbilled relays/quotas) */
+  estimatedReferenceCostUsd: number
 }
 
 export interface DailyTelemetryPoint {
@@ -30,7 +35,10 @@ export interface SessionTelemetryRow {
   outputTokens: number
   cacheReadTokens: number
   totalTokens: number
+  cacheHitPercent: number | null
   costUsd: number
+  /** True for legacy sessions recorded before cumulative billedInputTokens tracking existed */
+  isSnapshotOnly: boolean
   lastMessageAt: number
 }
 
@@ -41,10 +49,19 @@ export interface WorkspaceTelemetrySummary {
   totalCacheReadTokens: number
   totalCacheCreationTokens: number
   totalTokens: number
+  /** Actual provider-reported USD spend (0 for unbilled custom relays / free quotas) */
   totalCostUsd: number
-  /** Weighted cache hit percentage across sessions with cache telemetry (0..100, or null) */
+  /** Reference USD equivalent for sessions where provider did not report costUsd (0 when unknown/free) */
+  estimatedReferenceCostUsd: number
+  /** True when at least one active session had tokens without provider-reported costUsd */
+  hasUnbilledSessions: boolean
+  /** True when at least one session only has legacy last-turn snapshot input counts */
+  hasSnapshotOnlySessions: boolean
+  /** True when daily chart is backed by the real per-turn daily ledger */
+  usesDailyLedger: boolean
+  /** Accurate weighted cache hit percentage (cacheRead / effectiveInput, 0..100, or null) */
   cacheHitPercent: number | null
-  /** Conservative estimated USD saved via prompt cache reads */
+  /** Estimated USD saved via prompt cache reads (strictly 0 for free/unpriced models) */
   estimatedCacheSavingsUsd: number
   byModel: ModelTelemetryRow[]
   daily: DailyTelemetryPoint[]

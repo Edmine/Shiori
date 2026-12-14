@@ -596,6 +596,31 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
       inputTokens = msg.usage.input_tokens + cacheRead + cacheCreation;
     }
 
+    const runningInputTokens = modelUsageEntries.reduce(
+      (sum: number, entry: any) =>
+        sum +
+        (entry?.inputTokens ?? 0) +
+        (entry?.cacheReadInputTokens ?? 0) +
+        (entry?.cacheCreationInputTokens ?? 0),
+      0,
+    );
+    const runningCacheReadTokens = modelUsageEntries.reduce(
+      (sum: number, entry: any) => sum + (entry?.cacheReadInputTokens ?? 0),
+      0,
+    );
+    const runningCacheCreationTokens = modelUsageEntries.reduce(
+      (sum: number, entry: any) => sum + (entry?.cacheCreationInputTokens ?? 0),
+      0,
+    );
+
+    const runningTotals: NonNullable<import('@craft-agent/core/types').AgentEventUsage['runningTotals']> = {
+      costUsd: msg.total_cost_usd ?? 0,
+      outputTokens: modelUsageEntries.reduce((sum: number, entry: any) => sum + (entry?.outputTokens ?? 0), 0),
+      ...(runningInputTokens > 0 ? { inputTokens: runningInputTokens } : {}),
+      ...(runningCacheReadTokens > 0 ? { cacheReadTokens: runningCacheReadTokens } : {}),
+      ...(runningCacheCreationTokens > 0 ? { cacheCreationTokens: runningCacheCreationTokens } : {}),
+    };
+
     const usage = {
       inputTokens,
       outputTokens: msg.usage.output_tokens,
@@ -605,10 +630,7 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
       contextWindow: primaryModelUsage?.contextWindow,
       // `total_cost_usd` and `modelUsage` are running totals for the SDK session (subagents
       // included), not this turn's spend; `usage` covers the main loop only.
-      runningTotals: {
-        costUsd: msg.total_cost_usd ?? 0,
-        outputTokens: modelUsageEntries.reduce((sum: number, entry: any) => sum + (entry?.outputTokens ?? 0), 0),
-      },
+      runningTotals,
     };
 
     if (this.manualCompactionRequested) {
