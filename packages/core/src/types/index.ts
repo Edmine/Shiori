@@ -40,6 +40,7 @@ export type {
   AnnotationSelector,
   AnnotationTarget,
   AnnotationV1,
+  MessageGenerationMetrics,
   Message,
   StoredMessage,
   TokenUsage,
@@ -55,7 +56,7 @@ export type {
   AuthRequestType,
   AuthStatus,
 } from './message.ts';
-export { generateMessageId, withoutRetractedMessages } from './message.ts';
+export { estimateMixedTokens, generateMessageId, withoutRetractedMessages } from './message.ts';
 
 // Message persistence mappers
 export { messageToStored, storedToMessage } from './message-mapper.ts';

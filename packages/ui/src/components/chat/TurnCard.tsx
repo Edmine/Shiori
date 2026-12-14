@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useMemo, useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ToolDisplayMeta, AnnotationV1 } from '@craft-agent/core'
+import { estimateMixedTokens, type ToolDisplayMeta, type AnnotationV1, type MessageGenerationMetrics } from '@craft-agent/core'
 import { isParentTaskTool } from '@craft-agent/shared/utils/toolNames'
 import { motion, AnimatePresence } from 'motion/react'
 import { ListTodo } from 'lucide-react'
@@ -137,6 +137,8 @@ export interface ResponseContent {
   messageId?: string
   /** Persisted annotations attached to the response message */
   annotations?: AnnotationV1[]
+  /** Final turn generation speed telemetry (tok/s, TTFT, output tokens) */
+  generationMetrics?: MessageGenerationMetrics
 }
 
 // ============================================================================
@@ -422,6 +424,7 @@ export interface ResponseCardProps {
   /** Callback to branch the session from this response */
   onBranch?: (options?: { newPanel?: boolean }) => void
   onRewind?: () => void
+  generationMetrics?: MessageGenerationMetrics
   /** Callback to add annotation from selected text */
   onAddAnnotation?: (messageId: string, annotation: AnnotationV1) => void
   /** Callback to remove persisted annotation */
@@ -631,6 +634,7 @@ export function ResponseCard({
   compactMode = false,
   onBranch,
   onRewind,
+  generationMetrics,
   onAddAnnotation,
   onRemoveAnnotation,
   onUpdateAnnotation,
@@ -1406,6 +1410,35 @@ export function ResponseCard({
   const acceptOptionLabel = hasActiveFollowUpAnnotations ? t('plan.acceptAndSendFollowups') : t('plan.accept')
   const canAcceptPlan = isPlan && showAcceptPlan && !!onAccept && !!onAcceptWithCompact
 
+  // Live streaming tok/s meter (updates every ~180ms while text is actively streaming)
+  const [liveSpeed, setLiveSpeed] = React.useState<{ tokPerSec: number; elapsedSec: number; estTokens: number } | null>(null)
+  const liveStartRef = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    if (!isStreaming) {
+      liveStartRef.current = null
+      setLiveSpeed(null)
+      return
+    }
+    if (liveStartRef.current === null) {
+      liveStartRef.current = streamStartTime ?? Date.now()
+    }
+    const update = () => {
+      const started = liveStartRef.current ?? Date.now()
+      const elapsedMs = Math.max(250, Date.now() - started)
+      const estTokens = estimateMixedTokens(text)
+      if (estTokens <= 1) return
+      setLiveSpeed({
+        tokPerSec: Math.round((estTokens / (elapsedMs / 1000)) * 10) / 10,
+        elapsedSec: Math.round((elapsedMs / 1000) * 10) / 10,
+        estTokens,
+      })
+    }
+    update()
+    const timer = window.setInterval(update, 180)
+    return () => window.clearInterval(timer)
+  }, [isStreaming, streamStartTime, text])
+
   // Answer body: plain copy on the transcript (no card, no inner scroll cap). The fullscreen
   // action moved into the footer, so the first mermaid block keeps its own expand button.
   const body = (
@@ -1427,10 +1460,20 @@ export function ResponseCard({
         </Markdown>
         {annotationOverlayLayer}
       </div>
+      {!isSettled && isStreaming && liveSpeed && (
+        <div className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-tertiary select-none">
+          <span className="inline-block size-1.5 rounded-full bg-accent-solid animate-pulse" />
+          <span>~{liveSpeed.tokPerSec.toFixed(1)} tok/s</span>
+          <span className="opacity-60">·</span>
+          <span>{liveSpeed.elapsedSec.toFixed(1)}s</span>
+          <span className="opacity-60">·</span>
+          <span>~{liveSpeed.estTokens} tok</span>
+        </div>
+      )}
     </div>
   )
 
-  // Desktop footer (Copy / Markdown / Fullscreen / Branch, + Accept Plan on plans).
+  // Desktop footer (Copy / Markdown / Fullscreen / Branch / Rewind + tok/s speed badge + Accept Plan on plans).
   // Compact mode keeps message chrome minimal: only the Accept-Plan drawer below.
   const footer = isSettled && !compactMode ? (
     <ResponseFooter
@@ -1441,6 +1484,7 @@ export function ResponseCard({
       onViewFullscreen={() => setIsFullscreen(true)}
       onBranch={onBranch}
       onRewind={onRewind}
+      generationMetrics={generationMetrics}
       trailing={canAcceptPlan ? (
         <div
           className={cn(
@@ -1770,6 +1814,7 @@ export const TurnCard = React.memo(function TurnCard({
       compactMode={compactMode}
       onBranch={onBranch && resp.messageId ? (options?: { newPanel?: boolean }) => onBranch(resp.messageId!, options) : undefined}
       onRewind={onRewind}
+      generationMetrics={resp.generationMetrics}
       sendMessageKey={sendMessageKey}
       hasActiveFollowUpAnnotations={hasActiveFollowUpAnnotations}
       openAnnotationRequest={openAnnotationRequest}

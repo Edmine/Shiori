@@ -251,6 +251,44 @@ export interface StoredAttachment {
 /**
  * Runtime message type (includes transient fields like isStreaming)
  */
+/** Generation speed and timing metrics recorded for an assistant response turn. */
+export interface MessageGenerationMetrics {
+  /** Output tokens generated in this turn (provider-reported when available) */
+  outputTokens: number
+  /** Active generation duration in milliseconds */
+  durationMs: number
+  /** Time to first token in milliseconds (from turn start to first text delta) */
+  ttftMs?: number
+  /** Output generation speed in tokens per second (1 decimal place) */
+  tokensPerSecond: number
+  /** True when outputTokens was estimated from text length instead of provider usage */
+  isEstimated?: boolean
+}
+
+/**
+ * Estimate token count for mixed CJK/ASCII text when provider usage is not yet available
+ * (e.g. during live streaming). CJK characters average ~1.4 chars/token; ASCII ~3.8 chars/token.
+ */
+export function estimateMixedTokens(text: string): number {
+  if (!text) return 0
+  let cjk = 0
+  let other = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3040 && code <= 0x30ff) ||
+      (code >= 0xac00 && code <= 0xd7af)
+    ) {
+      cjk += 1
+    } else {
+      other += 1
+    }
+  }
+  return Math.max(1, Math.round(cjk / 1.4 + other / 3.8))
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
@@ -280,6 +318,8 @@ export interface Message {
   badges?: ContentBadge[];
   /** Annotation payloads for this message */
   annotations?: AnnotationV1[];
+  /** Generation speed & timing telemetry for assistant replies */
+  generationMetrics?: MessageGenerationMetrics;
   isError?: boolean;
   isStreaming?: boolean;
   // Pending: streaming text where we don't yet know if it's intermediate
@@ -374,6 +414,8 @@ export interface StoredMessage {
   badges?: ContentBadge[];
   /** Annotations persisted at message level */
   annotations?: AnnotationV1[];
+  /** Generation speed & timing telemetry persisted on assistant replies */
+  generationMetrics?: MessageGenerationMetrics;
   // Turn grouping - critical for TurnCard rendering after reload
   isIntermediate?: boolean;
   turnId?: string;

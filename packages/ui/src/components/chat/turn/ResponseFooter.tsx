@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { Check, Copy, FileText, GitBranch, History, Maximize2 } from 'lucide-react'
+import { Check, Copy, FileText, GitBranch, History, Maximize2, Zap } from 'lucide-react'
+import type { MessageGenerationMetrics } from '@craft-agent/core/types'
 import { cn } from '../../../lib/utils'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../tooltip'
 import {
@@ -59,6 +60,8 @@ export interface ResponseFooterProps {
   onBranch?: (options?: { newPanel?: boolean }) => void
   /** Open Checkpoint & Rewind timeline pre-selected to this turn */
   onRewind?: () => void
+  /** Final turn generation speed metrics (tok/s, TTFT, output tokens) */
+  generationMetrics?: MessageGenerationMetrics
   /**
    * 'answer': quiet icon row under the answer, revealed on hover/focus of the answer.
    * 'plan': bottom bar of the plan card, always visible (it holds the Accept action).
@@ -79,11 +82,33 @@ export function ResponseFooter({
   onViewFullscreen,
   onBranch,
   onRewind,
+  generationMetrics,
   variant,
   trailing,
 }: ResponseFooterProps) {
   const { t } = useTranslation()
   const copyLabel = copied ? t('common.copied') : t('common.copy')
+
+  const speedBadge = generationMetrics && generationMetrics.tokensPerSecond > 0 ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-tertiary select-none hover:text-foreground transition-colors">
+          <Zap className="size-3 text-accent/80" aria-hidden="true" />
+          <span>{generationMetrics.isEstimated ? '~' : ''}{generationMetrics.tokensPerSecond.toFixed(1)} tok/s</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>
+        <div className="space-y-0.5 text-[11px] font-mono tabular-nums">
+          <div>速度：{generationMetrics.isEstimated ? '~' : ''}{generationMetrics.tokensPerSecond.toFixed(1)} tok/s</div>
+          <div>输出：{generationMetrics.outputTokens.toLocaleString()} tokens{generationMetrics.isEstimated ? '（估算）' : ''}</div>
+          {generationMetrics.ttftMs !== undefined && (
+            <div>首字延迟：{(generationMetrics.ttftMs / 1000).toFixed(2)}s</div>
+          )}
+          <div>生成耗时：{(generationMetrics.durationMs / 1000).toFixed(2)}s</div>
+        </div>
+      </TooltipContent>
+    </Tooltip>
+  ) : null
 
   return (
     <div
@@ -91,10 +116,16 @@ export function ResponseFooter({
       className={cn(
         'flex min-w-0 items-center gap-0.5',
         variant === 'answer'
-          ? cn(HOVER_REVEAL, '-ml-1 group-hover/answer:opacity-100 group-hover/answer:duration-instant group-focus-within/answer:opacity-100')
+          ? '-ml-1'
           : 'border-t border-subtle px-2 py-1.5'
       )}
     >
+      <div
+        className={cn(
+          'flex items-center gap-0.5',
+          variant === 'answer' && cn(HOVER_REVEAL, 'group-hover/answer:opacity-100 group-hover/answer:duration-instant group-focus-within/answer:opacity-100')
+        )}
+      >
       <TurnIconButton
         aria-label={copyLabel}
         tooltip
@@ -130,7 +161,13 @@ export function ResponseFooter({
           className="turn-action-btn select-none"
         />
       )}
-      {trailing && <div className="ml-auto flex shrink-0 items-center">{trailing}</div>}
+      </div>
+      {(speedBadge || trailing) && (
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {speedBadge}
+          {trailing}
+        </div>
+      )}
     </div>
   )
 }

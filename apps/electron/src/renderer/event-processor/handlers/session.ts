@@ -99,6 +99,30 @@ export function handleComplete(
     )
   }
 
+  // Attach backend-computed generation speed metrics onto the turn's final assistant message
+  if (event.generationMetrics) {
+    let targetIdx = event.finalMessageId
+      ? updatedMessages.findIndex(m => m.id === event.finalMessageId)
+      : -1
+    if (targetIdx === -1) {
+      for (let i = updatedMessages.length - 1; i >= 0; i -= 1) {
+        const m = updatedMessages[i]
+        if (m && m.role === 'assistant' && !m.isIntermediate && !m.hidden) {
+          targetIdx = i
+          break
+        }
+      }
+    }
+    if (targetIdx !== -1) {
+      const target = updatedMessages[targetIdx]!
+      updatedMessages = [
+        ...updatedMessages.slice(0, targetIdx),
+        { ...target, generationMetrics: event.generationMetrics },
+        ...updatedMessages.slice(targetIdx + 1),
+      ]
+    }
+  }
+
   return {
     state: {
       session: {

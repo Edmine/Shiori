@@ -102,6 +102,10 @@ export interface CompleteEvent {
   tokenUsage?: Session['tokenUsage']
   /** Explicit unread flag - set by main process based on viewing state */
   hasUnread?: boolean
+  /** Final turn generation speed telemetry (tok/s, TTFT, output tokens) */
+  generationMetrics?: import('@craft-agent/core/types').MessageGenerationMetrics
+  /** Message ID that generationMetrics belongs to */
+  finalMessageId?: string
   /**
    * WS2 keep-alive: true when the session's persistent query stays open across
    * turns (`CRAFT_KEEP_BG_AGENTS_ALIVE`). When set, the turn ending does NOT tear

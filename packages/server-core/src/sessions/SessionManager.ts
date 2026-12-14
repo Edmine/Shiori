@@ -22,6 +22,7 @@ import {
 } from '@craft-agent/shared/agent/backend'
 import { getLlmConnection, getLlmConnections, getDefaultLlmConnection, getDefaultThinkingLevel, resetManagedAnthropicAuthEnvVars, resolveMidStreamBehavior, getPersistedUiLanguage, resolveTitleLanguageName } from '@craft-agent/shared/config'
 import type { MidStreamBehavior } from '@craft-agent/shared/config'
+import { estimateMixedTokens, type MessageGenerationMetrics } from '@craft-agent/core/types'
 import { PrivilegedExecutionBroker } from '@craft-agent/server-core/services'
 import {
   appendSessionCheckpoint,
@@ -753,6 +754,11 @@ interface ManagedSession {
   streamingText: string
   /** Identity of the unfinished assistant text, used for retry discard boundaries. */
   streamingTurnId?: string
+  /** Per-turn timing & token counters for computing real tok/s & TTFT */
+  turnStartedAt?: number
+  turnFirstTokenAt?: number
+  turnLastTokenAt?: number
+  turnOutputTokensDelta?: number
   // Incremented each time a new message starts processing.
   // Used to detect if a follow-up message has superseded the current one (stale-request guard).
   processingGeneration: number
@@ -7051,6 +7057,10 @@ ${formatted.join('\n\n')}
     this.setProcessing(managed, true)
     managed.streamingText = ''
     managed.streamingTurnId = undefined
+    managed.turnStartedAt = Date.now()
+    managed.turnFirstTokenAt = undefined
+    managed.turnLastTokenAt = undefined
+    managed.turnOutputTokensDelta = 0
     managed.processingGeneration++
     managed.turnStartFinalMessageId = this.getLastFinalAssistantMessageId(managed.messages)
     // A new turn: an auto-retry of this one already carries the earlier turn's steers.
@@ -7896,12 +7906,47 @@ ${formatted.join('\n\n')}
         }
       }
 
-      // No queue - emit complete to UI (include tokenUsage and hasUnread for state updates)
+      // Compute & persist generation speed metrics (tok/s, TTFT, output tokens) onto the turn's final assistant message
+      let finalGenerationMetrics: MessageGenerationMetrics | undefined
+      let finalMetricsMessageId: string | undefined
+      const nowComplete = Date.now()
+      const finalAssistantMsg = [...managed.messages]
+        .reverse()
+        .find((m) => m.role === 'assistant' && !m.isIntermediate && !m.hidden && m.content?.trim())
+      if (finalAssistantMsg && finalAssistantMsg.id !== managed.turnStartFinalMessageId && managed.turnStartedAt) {
+        const providerOutput = managed.turnOutputTokensDelta ?? 0
+        const isEstimated = providerOutput <= 0
+        const outputTokens = isEstimated ? estimateMixedTokens(finalAssistantMsg.content) : providerOutput
+        const genStart = managed.turnFirstTokenAt ?? managed.turnStartedAt
+        const genEnd = managed.turnLastTokenAt && managed.turnLastTokenAt > genStart ? managed.turnLastTokenAt : nowComplete
+        const durationMs = Math.max(100, genEnd - genStart)
+        const ttftMs =
+          managed.turnFirstTokenAt !== undefined && managed.turnFirstTokenAt >= managed.turnStartedAt
+            ? managed.turnFirstTokenAt - managed.turnStartedAt
+            : undefined
+        const tokensPerSecond = Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
+        if (outputTokens > 0 && tokensPerSecond > 0) {
+          finalGenerationMetrics = {
+            outputTokens,
+            durationMs,
+            ...(ttftMs !== undefined ? { ttftMs } : {}),
+            tokensPerSecond,
+            ...(isEstimated ? { isEstimated: true } : {}),
+          }
+          finalMetricsMessageId = finalAssistantMsg.id
+          finalAssistantMsg.generationMetrics = finalGenerationMetrics
+          this.persistSession(managed)
+        }
+      }
+
+      // No queue - emit complete to UI (include tokenUsage, generationMetrics and hasUnread for state updates)
       this.sendEvent({
         type: 'complete',
         sessionId,
         tokenUsage: managed.tokenUsage,
         hasUnread: managed.hasUnread,  // Propagate unread state to renderer
+        generationMetrics: finalGenerationMetrics,
+        finalMessageId: finalMetricsMessageId,
         // WS2: when keep-alive keeps the persistent query open across turns, the
         // turn ending does NOT kill background sub-agents. Tell the renderer so its
         // chip orphan-backstop does not falsely flip live tasks to `orphaned`; a
@@ -9004,12 +9049,18 @@ ${formatted.join('\n\n')}
     this.notifySessionActivity(sessionId)
 
     switch (event.type) {
-      case 'text_delta':
+      case 'text_delta': {
+        const nowDelta = Date.now()
+        if (managed.turnFirstTokenAt === undefined) {
+          managed.turnFirstTokenAt = nowDelta
+        }
+        managed.turnLastTokenAt = nowDelta
         managed.streamingText += event.text
         managed.streamingTurnId = event.turnId
         // Queue delta for batched sending (performance: reduces IPC from 50+/sec to ~20/sec)
         this.queueDelta(sessionId, workspaceId, event.text, event.turnId)
         break
+      }
 
       case 'text_discard':
         // Discard, NEVER flush, the failed attempt's batch before announcing
@@ -9916,6 +9967,7 @@ ${formatted.join('\n\n')}
           managed.tokenUsage.inputTokens = event.usage.inputTokens
           // outputTokens, costUsd, and billedInput/Cache counters are accumulated across all turns
           const turnDelta = addTurnUsage(managed.tokenUsage, event.usage)
+          managed.turnOutputTokensDelta = (managed.turnOutputTokensDelta ?? 0) + turnDelta.outputTokens
           const effectiveTotalInput = managed.tokenUsage.billedInputTokens ?? managed.tokenUsage.inputTokens
           managed.tokenUsage.totalTokens = effectiveTotalInput + managed.tokenUsage.outputTokens
           // Cache tokens reflect current state (for header context display), while billedCache* accumulate
