@@ -1696,6 +1696,8 @@
   "settings.appearance.workspaceThemes": "Motywy Workspace",
   "settings.appearance.workspaceThemesDesc": "Nadpisz ustawienia motywu dla każdego Workspace",
   "settings.backToApp": "Back to app",
+  "settings.extensions.description": "Rozszerzenia Pi użytkownika: własne komendy, prefill i hooki kontekstu.",
+  "settings.extensions.title": "Rozszerzenia",
   "settings.groups.capabilities": "Capabilities",
   "settings.groups.connectivity": "Connectivity",
   "settings.groups.general": "General",

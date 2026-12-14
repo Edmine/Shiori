@@ -1686,6 +1686,8 @@
   "settings.appearance.workspaceThemes": "Workspace Themes",
   "settings.appearance.workspaceThemesDesc": "Override theme settings per workspace",
   "settings.backToApp": "Back to app",
+  "settings.extensions.description": "User-level Pi extensions: custom slash commands, assistant prefill & context hooks.",
+  "settings.extensions.title": "Extensions",
   "settings.groups.capabilities": "Capabilities",
   "settings.groups.connectivity": "Connectivity",
   "settings.groups.general": "General",

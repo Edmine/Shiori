@@ -531,9 +531,14 @@ export const REMOTE_ELIGIBLE_CHANNELS = new Set<string>([
   // telemetry — workspace token/cost/cache analytics
   RPC_CHANNELS.telemetry.GET_SUMMARY,
 
-  // extensions — user-level Pi extensions status & hot reload
+  // extensions — user-level Pi extensions status, CRUD & hot reload
   RPC_CHANNELS.extensions.GET_STATUS,
   RPC_CHANNELS.extensions.RELOAD,
+  RPC_CHANNELS.extensions.INIT_DIR,
+  RPC_CHANNELS.extensions.READ_FILE,
+  RPC_CHANNELS.extensions.SAVE_FILE,
+  RPC_CHANNELS.extensions.TOGGLE_FILE,
+  RPC_CHANNELS.extensions.DELETE_FILE,
 
   // resources — workspace resource export/import
   RPC_CHANNELS.resources.EXPORT,

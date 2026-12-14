@@ -6,7 +6,7 @@ import { validateFilePath, getWorkspaceAllowedDirs } from '@craft-agent/server-c
 import { createScopedLogger, CONSOLE_LOGGER, type PlatformServices, type Logger } from '@craft-agent/server-core/runtime'
 import { basename, dirname, join } from 'path'
 import { existsSync, readdirSync, statSync } from 'fs'
-import { readFile, writeFile, mkdir } from 'fs/promises'
+import { readFile, writeFile, mkdir, rename, rm } from 'fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, setGuardedModeActiveResolver, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
 import {
@@ -42,6 +42,8 @@ import type {
   UserExtensionEntry,
   UserExtensionDiagnostic,
   ReloadExtensionsResult,
+  ExtensionFileReadResult,
+  ExtensionMutationResult,
 } from '@craft-agent/shared/protocol'
 import { resolveConfigDir } from '@craft-agent/shared/config/paths'
 import type { PiExtensionsSnapshot } from '@craft-agent/shared/agent/pi-agent'
@@ -10906,16 +10908,55 @@ ${formatted.join('\n\n')}
       for (const item of items) {
         if (item.name.startsWith('.') || item.name === 'node_modules') continue
         const fullPath = join(extRoot, item.name)
-        if (item.isFile() && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(item.name)) {
-          entries.push({ path: fullPath, name: item.name, commands: [], loaded: false })
+        if (item.isFile()) {
+          const disabledMatch = item.name.match(/^(.+\.(?:ts|tsx|js|jsx|mjs|cjs))\.disabled$/i)
+          if (disabledMatch) {
+            entries.push({
+              path: fullPath,
+              name: disabledMatch[1]!,
+              fileName: item.name,
+              enabled: false,
+              isFile: true,
+              commands: [],
+              loaded: false,
+            })
+          } else if (/\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(item.name)) {
+            entries.push({
+              path: fullPath,
+              name: item.name,
+              fileName: item.name,
+              enabled: true,
+              isFile: true,
+              commands: [],
+              loaded: false,
+            })
+          }
         } else if (item.isDirectory()) {
-          entries.push({ path: fullPath, name: item.name, commands: [], loaded: false })
+          const isDisabled = item.name.endsWith('.disabled')
+          entries.push({
+            path: fullPath,
+            name: isDisabled ? item.name.slice(0, -'.disabled'.length) : item.name,
+            fileName: item.name,
+            enabled: !isDisabled,
+            isFile: false,
+            commands: [],
+            loaded: false,
+          })
         }
       }
     } catch {
       // Non-fatal: unreadable directory
     }
     return entries.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  private resolveSafeExtensionFilePath(fileName: string): { extRoot: string; cleanName: string; fullPath: string } | null {
+    const clean = (fileName || '').trim()
+    // Strict flat filename validation: no slashes, no "..", must be a supported JS/TS extension (optional .disabled)
+    if (!clean || /[\\/]/.test(clean) || clean.includes('..') || clean.startsWith('.')) return null
+    if (!/^[a-zA-Z0-9._-]+\.(?:ts|tsx|js|jsx|mjs|cjs)(?:\.disabled)?$/i.test(clean)) return null
+    const extRoot = join(resolveConfigDir(), 'agent', 'extensions')
+    return { extRoot, cleanName: clean, fullPath: join(extRoot, clean) }
   }
 
   private getActivePiAgents(): Array<{
@@ -10966,9 +11007,13 @@ ${formatted.join('\n\n')}
       for (const ext of snap.extensions) {
         const existing = byPath.get(ext.path)
         const mergedCommands = Array.from(new Set([...(existing?.commands ?? []), ...ext.commands])).sort()
+        const base = basename(ext.path)
         byPath.set(ext.path, {
           path: ext.path,
-          name: existing?.name || basename(ext.path),
+          name: existing?.name || base,
+          fileName: existing?.fileName || base,
+          enabled: existing?.enabled ?? true,
+          isFile: existing?.isFile ?? true,
           commands: mergedCommands,
           loaded: true,
         })
@@ -11021,6 +11066,117 @@ ${formatted.join('\n\n')}
         ok: false,
         reloadedSessions: 0,
         status,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async initUserExtensionsDir(): Promise<ExtensionMutationResult> {
+    try {
+      const extRoot = join(resolveConfigDir(), 'agent', 'extensions')
+      await mkdir(extRoot, { recursive: true })
+      const reloaded = await this.reloadUserExtensions()
+      return { ok: true, status: reloaded.status, reloadedSessions: reloaded.reloadedSessions }
+    } catch (err) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        status,
+        reloadedSessions: 0,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async readUserExtensionFile(fileName: string): Promise<ExtensionFileReadResult> {
+    const resolved = this.resolveSafeExtensionFilePath(fileName)
+    if (!resolved) {
+      return { ok: false, fileName, content: '', error: 'Invalid extension filename.' }
+    }
+    try {
+      const content = await readFile(resolved.fullPath, 'utf8')
+      return { ok: true, fileName: resolved.cleanName, content }
+    } catch (err) {
+      return {
+        ok: false,
+        fileName: resolved.cleanName,
+        content: '',
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async saveUserExtensionFile(fileName: string, content: string): Promise<ExtensionMutationResult> {
+    const resolved = this.resolveSafeExtensionFilePath(fileName)
+    if (!resolved) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        status,
+        reloadedSessions: 0,
+        error: '文件名需以 .ts / .js / .mjs / .cjs 结尾，且仅允许字母、数字、点、短横线或下划线。',
+      }
+    }
+    try {
+      await mkdir(resolved.extRoot, { recursive: true })
+      await writeFile(resolved.fullPath, content, 'utf8')
+      const reloaded = await this.reloadUserExtensions()
+      return { ok: true, status: reloaded.status, reloadedSessions: reloaded.reloadedSessions }
+    } catch (err) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        status,
+        reloadedSessions: 0,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async toggleUserExtensionFile(fileName: string, enabled: boolean): Promise<ExtensionMutationResult> {
+    const resolved = this.resolveSafeExtensionFilePath(fileName)
+    if (!resolved || !existsSync(resolved.fullPath)) {
+      const status = await this.getUserExtensionsStatus()
+      return { ok: false, status, reloadedSessions: 0, error: '扩展文件不存在。' }
+    }
+    const isCurrentlyDisabled = resolved.cleanName.endsWith('.disabled')
+    const targetName = enabled
+      ? (isCurrentlyDisabled ? resolved.cleanName.slice(0, -'.disabled'.length) : resolved.cleanName)
+      : (isCurrentlyDisabled ? resolved.cleanName : `${resolved.cleanName}.disabled`)
+    const targetPath = join(resolved.extRoot, targetName)
+    try {
+      if (targetPath !== resolved.fullPath) {
+        await rename(resolved.fullPath, targetPath)
+      }
+      const reloaded = await this.reloadUserExtensions()
+      return { ok: true, status: reloaded.status, reloadedSessions: reloaded.reloadedSessions }
+    } catch (err) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        status,
+        reloadedSessions: 0,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  async deleteUserExtensionFile(fileName: string): Promise<ExtensionMutationResult> {
+    const resolved = this.resolveSafeExtensionFilePath(fileName)
+    if (!resolved || !existsSync(resolved.fullPath)) {
+      const status = await this.getUserExtensionsStatus()
+      return { ok: false, status, reloadedSessions: 0, error: '扩展文件不存在。' }
+    }
+    try {
+      await rm(resolved.fullPath, { force: true })
+      const reloaded = await this.reloadUserExtensions()
+      return { ok: true, status: reloaded.status, reloadedSessions: reloaded.reloadedSessions }
+    } catch (err) {
+      const status = await this.getUserExtensionsStatus()
+      return {
+        ok: false,
+        status,
+        reloadedSessions: 0,
         error: err instanceof Error ? err.message : String(err),
       }
     }

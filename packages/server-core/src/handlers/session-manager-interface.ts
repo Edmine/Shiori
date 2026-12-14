@@ -32,6 +32,8 @@ import type {
   RewindResult,
   UserExtensionsStatus,
   ReloadExtensionsResult,
+  ExtensionFileReadResult,
+  ExtensionMutationResult,
 } from '@craft-agent/shared/protocol'
 import type { SessionBundle, DispatchMode } from '@craft-agent/shared/sessions'
 import type { EventSink } from '../transport'
@@ -356,6 +358,11 @@ export interface ISessionManager {
 
   getUserExtensionsStatus(): Promise<UserExtensionsStatus>
   reloadUserExtensions(): Promise<ReloadExtensionsResult>
+  initUserExtensionsDir(): Promise<ExtensionMutationResult>
+  readUserExtensionFile(fileName: string): Promise<ExtensionFileReadResult>
+  saveUserExtensionFile(fileName: string, content: string): Promise<ExtensionMutationResult>
+  toggleUserExtensionFile(fileName: string, enabled: boolean): Promise<ExtensionMutationResult>
+  deleteUserExtensionFile(fileName: string): Promise<ExtensionMutationResult>
 }
 
 /**

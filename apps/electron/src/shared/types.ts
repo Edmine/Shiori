@@ -751,6 +751,11 @@ export interface ElectronAPI {
   // User-Level Pi Extensions
   getUserExtensionsStatus(): Promise<import('@craft-agent/shared/protocol').UserExtensionsStatus>
   reloadUserExtensions(): Promise<import('@craft-agent/shared/protocol').ReloadExtensionsResult>
+  initUserExtensionsDir(): Promise<import('@craft-agent/shared/protocol').ExtensionMutationResult>
+  readUserExtensionFile(fileName: string): Promise<import('@craft-agent/shared/protocol').ExtensionFileReadResult>
+  saveUserExtensionFile(fileName: string, content: string): Promise<import('@craft-agent/shared/protocol').ExtensionMutationResult>
+  toggleUserExtensionFile(fileName: string, enabled: boolean): Promise<import('@craft-agent/shared/protocol').ExtensionMutationResult>
+  deleteUserExtensionFile(fileName: string): Promise<import('@craft-agent/shared/protocol').ExtensionMutationResult>
 
   // PR watcher (Coding mode): subscribe per session, then receive pushes; see protocol/pr-watch.ts
   prWatchSubscribe(sessionId: string): Promise<{ subscriptionId: string | null; state: import('@craft-agent/shared/protocol').PrWatchSessionState }>

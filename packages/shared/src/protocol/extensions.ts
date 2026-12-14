@@ -1,12 +1,18 @@
 /**
- * Protocol types for Shiori's User-Level Pi Extensions loader & visibility UI.
+ * Protocol types for Shiori's User-Level Pi Extensions Studio.
  */
 
 export interface UserExtensionEntry {
   /** Absolute filesystem path to the extension file or folder */
   path: string
-  /** Display filename / basename */
+  /** Display filename (without `.disabled` suffix) */
   name: string
+  /** Actual filename on disk (may end with `.disabled` when toggled off) */
+  fileName: string
+  /** Whether this extension is enabled (false when suffixed with `.disabled`) */
+  enabled: boolean
+  /** True when entry is a single editable file (false for directory packages) */
+  isFile: boolean
   /** Slash command names registered by this extension (when loaded in a live Pi session) */
   commands: string[]
   /** True when actively loaded in at least one running Pi session */
@@ -42,5 +48,19 @@ export interface ReloadExtensionsResult {
   ok: boolean
   reloadedSessions: number
   status: UserExtensionsStatus
+  error?: string
+}
+
+export interface ExtensionFileReadResult {
+  ok: boolean
+  fileName: string
+  content: string
+  error?: string
+}
+
+export interface ExtensionMutationResult {
+  ok: boolean
+  status: UserExtensionsStatus
+  reloadedSessions: number
   error?: string
 }

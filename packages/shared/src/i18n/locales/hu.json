@@ -1686,6 +1686,8 @@
   "settings.appearance.workspaceThemes": "Munkaterület-témák",
   "settings.appearance.workspaceThemesDesc": "Témabeállítások felülírása munkaterületenként",
   "settings.backToApp": "Back to app",
+  "settings.extensions.description": "Felhasználói Pi kiegészítők: egyéni parancsok, prefill és kontextus hookok.",
+  "settings.extensions.title": "Kiegészítők",
   "settings.groups.capabilities": "Capabilities",
   "settings.groups.connectivity": "Connectivity",
   "settings.groups.general": "General",

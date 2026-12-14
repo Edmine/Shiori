@@ -401,6 +401,11 @@ export const CHANNEL_MAP = {
   // User-Level Pi Extensions
   getUserExtensionsStatus: invoke(RPC_CHANNELS.extensions.GET_STATUS),
   reloadUserExtensions: invoke(RPC_CHANNELS.extensions.RELOAD),
+  initUserExtensionsDir: invoke(RPC_CHANNELS.extensions.INIT_DIR),
+  readUserExtensionFile: invoke(RPC_CHANNELS.extensions.READ_FILE),
+  saveUserExtensionFile: invoke(RPC_CHANNELS.extensions.SAVE_FILE),
+  toggleUserExtensionFile: invoke(RPC_CHANNELS.extensions.TOGGLE_FILE),
+  deleteUserExtensionFile: invoke(RPC_CHANNELS.extensions.DELETE_FILE),
 
   // PR watcher (Coding mode chat-header chip)
   prWatchSubscribe: invoke(RPC_CHANNELS.prWatch.SUBSCRIBE),

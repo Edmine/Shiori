@@ -378,6 +378,7 @@ const SETTINGS_ICONS: Record<SettingsSubpage, string> = {
   workspace: 'Building2',
   permissions: 'ShieldCheck',
   labels: 'Tag',
+  extensions: 'Puzzle',
   messaging: 'MessageSquare',
   server: 'Server',
   shortcuts: 'Keyboard',

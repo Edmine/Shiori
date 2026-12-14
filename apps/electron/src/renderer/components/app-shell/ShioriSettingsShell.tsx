@@ -58,6 +58,7 @@ const SETTINGS_GROUPS: SettingsNavGroup[] = [
       { kind: 'sources', id: 'sources', labelKey: 'sidebar.sources' },
       { kind: 'skills', id: 'skills', labelKey: 'sidebar.skills' },
       { kind: 'automations', id: 'automations', labelKey: 'sidebar.automations' },
+      { kind: 'settings', id: 'extensions', labelKey: 'settings.extensions.title' },
     ],
   },
   {

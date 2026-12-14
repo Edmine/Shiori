@@ -1686,6 +1686,8 @@
   "settings.appearance.workspaceThemes": "工作区主题",
   "settings.appearance.workspaceThemesDesc": "按工作区覆盖主题设置",
   "settings.backToApp": "返回应用",
+  "settings.extensions.description": "用户级 Pi 扩展插件：自定义斜杠命令、请求预填充与上下文钩子。",
+  "settings.extensions.title": "扩展",
   "settings.groups.capabilities": "能力与扩展",
   "settings.groups.connectivity": "连接与服务",
   "settings.groups.general": "通用",

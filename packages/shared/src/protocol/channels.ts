@@ -425,10 +425,15 @@ export const RPC_CHANNELS = {
   telemetry: {
     GET_SUMMARY: 'telemetry:getSummary',
   },
-  /** User-level Pi extensions inspection & hot reload: see protocol/extensions.ts */
+  /** User-level Pi extensions inspection, CRUD & hot reload: see protocol/extensions.ts */
   extensions: {
     GET_STATUS: 'extensions:getStatus',
     RELOAD: 'extensions:reload',
+    INIT_DIR: 'extensions:initDir',
+    READ_FILE: 'extensions:readFile',
+    SAVE_FILE: 'extensions:saveFile',
+    TOGGLE_FILE: 'extensions:toggleFile',
+    DELETE_FILE: 'extensions:deleteFile',
   },
   /** Coding mode PR watcher (chat header PR chip): see protocol/pr-watch.ts */
   prWatch: {

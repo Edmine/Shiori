@@ -1686,6 +1686,8 @@
   "settings.appearance.workspaceThemes": "Workspaceテーマ",
   "settings.appearance.workspaceThemesDesc": "Workspaceごとにテーマ設定を上書きします",
   "settings.backToApp": "Back to app",
+  "settings.extensions.description": "ユーザーレベルの Pi 拡張機能：カスタムコマンド、プリフィル、コンテキストフック。",
+  "settings.extensions.title": "拡張機能",
   "settings.groups.capabilities": "Capabilities",
   "settings.groups.connectivity": "Connectivity",
   "settings.groups.general": "General",

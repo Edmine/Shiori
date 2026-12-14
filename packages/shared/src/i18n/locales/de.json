@@ -1686,6 +1686,8 @@
   "settings.appearance.workspaceThemes": "Workspace-Designs",
   "settings.appearance.workspaceThemesDesc": "Designeinstellungen pro Workspace überschreiben",
   "settings.backToApp": "Back to app",
+  "settings.extensions.description": "Benutzerebene-Pi-Erweiterungen: eigene Befehle, Prefill und Kontext-Hooks.",
+  "settings.extensions.title": "Erweiterungen",
   "settings.groups.capabilities": "Capabilities",
   "settings.groups.connectivity": "Connectivity",
   "settings.groups.general": "General",
