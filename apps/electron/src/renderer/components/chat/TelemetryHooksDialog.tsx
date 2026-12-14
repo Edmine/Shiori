@@ -127,6 +127,7 @@ const HOOK_TEMPLATES: Array<{
 ]
 
 function formatCompactNum(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
   return String(Math.round(n))
@@ -145,6 +146,7 @@ export function TelemetryHooksDialog({
   onClose,
 }: TelemetryHooksDialogProps) {
   const [tab, setTab] = React.useState<'telemetry' | 'hooks'>(initialTab)
+  const [topSortBy, setTopSortBy] = React.useState<'tokens' | 'cost'>('tokens')
   const [telemetry, setTelemetry] = React.useState<WorkspaceTelemetrySummary | null>(null)
   const [loadingTelemetry, setLoadingTelemetry] = React.useState(false)
 
@@ -534,12 +536,42 @@ export function TelemetryHooksDialog({
                   </div>
 
                   <div className="rounded-lg border border-subtle bg-raised p-3.5 space-y-2">
-                    <div className="text-xs font-semibold text-foreground">Top 消耗会话排行</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-foreground">Top 消耗会话排行</span>
+                      <div className="inline-flex items-center rounded border border-subtle bg-paper p-0.5 text-[10.5px]">
+                        <button
+                          type="button"
+                          onClick={() => setTopSortBy('tokens')}
+                          className={cn(
+                            'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
+                            topSortBy === 'tokens' ? 'bg-accent-tint text-accent font-medium' : 'text-tertiary hover:text-foreground',
+                          )}
+                        >
+                          按 Token
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTopSortBy('cost')}
+                          className={cn(
+                            'rounded px-1.5 py-0.5 cursor-pointer transition-colors',
+                            topSortBy === 'cost' ? 'bg-accent-tint text-accent font-medium' : 'text-tertiary hover:text-foreground',
+                          )}
+                        >
+                          按费用
+                        </button>
+                      </div>
+                    </div>
                     {telemetry.topSessions.length === 0 ? (
                       <p className="text-xs text-tertiary py-4 text-center">暂无会话消耗记录</p>
                     ) : (
                       <div className="divide-y divide-subtle/60 max-h-[210px] overflow-y-auto">
-                        {telemetry.topSessions.map((s) => (
+                        {[...telemetry.topSessions]
+                          .sort((a, b) =>
+                            topSortBy === 'cost'
+                              ? (b.costUsd !== a.costUsd ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens)
+                              : (b.totalTokens !== a.totalTokens ? b.totalTokens - a.totalTokens : b.costUsd - a.costUsd),
+                          )
+                          .map((s) => (
                           <div key={s.id} className="flex items-center justify-between gap-2 py-1.5 text-[11.5px]">
                             <div className="min-w-0">
                               <div className="truncate font-medium text-foreground">{s.name}</div>

@@ -1410,9 +1410,11 @@ export function ResponseCard({
   const acceptOptionLabel = hasActiveFollowUpAnnotations ? t('plan.acceptAndSendFollowups') : t('plan.accept')
   const canAcceptPlan = isPlan && showAcceptPlan && !!onAccept && !!onAcceptWithCompact
 
-  // Live streaming tok/s meter (updates every ~180ms while text is actively streaming)
+  // Live streaming tok/s meter (samples every 180ms via ref without recreating interval per delta)
   const [liveSpeed, setLiveSpeed] = React.useState<{ tokPerSec: number; elapsedSec: number; estTokens: number } | null>(null)
   const liveStartRef = React.useRef<number | null>(null)
+  const liveTextRef = React.useRef(text)
+  liveTextRef.current = text
 
   React.useEffect(() => {
     if (!isStreaming) {
@@ -1421,12 +1423,12 @@ export function ResponseCard({
       return
     }
     if (liveStartRef.current === null) {
-      liveStartRef.current = streamStartTime ?? Date.now()
+      liveStartRef.current = Date.now()
     }
     const update = () => {
       const started = liveStartRef.current ?? Date.now()
       const elapsedMs = Math.max(250, Date.now() - started)
-      const estTokens = estimateMixedTokens(text)
+      const estTokens = estimateMixedTokens(liveTextRef.current)
       if (estTokens <= 1) return
       setLiveSpeed({
         tokPerSec: Math.round((estTokens / (elapsedMs / 1000)) * 10) / 10,
@@ -1437,7 +1439,7 @@ export function ResponseCard({
     update()
     const timer = window.setInterval(update, 180)
     return () => window.clearInterval(timer)
-  }, [isStreaming, streamStartTime, text])
+  }, [isStreaming])
 
   // Answer body: plain copy on the transcript (no card, no inner scroll cap). The fullscreen
   // action moved into the footer, so the first mermaid block keeps its own expand button.

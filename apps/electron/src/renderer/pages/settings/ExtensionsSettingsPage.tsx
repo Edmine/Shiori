@@ -108,12 +108,13 @@ export default function (pi: any) {
       content: typeof last.content === 'string' ? cleaned : [{ type: 'text', text: cleaned }],
     };
 
+    const prevAssistant = [...messages].reverse().find((m: any) => m?.role === 'assistant');
     messages.push({
       role: 'assistant',
       content: [{ type: 'text', text: prefillText }],
-      api: 'anthropic-messages',
-      provider: 'anthropic',
-      model: 'prefill',
+      api: prevAssistant?.api || 'anthropic-messages',
+      provider: prevAssistant?.provider || 'anthropic',
+      model: prevAssistant?.model || 'prefill',
       usage: {
         input: 0,
         output: 0,

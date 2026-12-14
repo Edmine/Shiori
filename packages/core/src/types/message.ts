@@ -255,8 +255,10 @@ export interface StoredAttachment {
 export interface MessageGenerationMetrics {
   /** Output tokens generated in this turn (provider-reported when available) */
   outputTokens: number
-  /** Active generation duration in milliseconds */
+  /** Active text streaming duration in milliseconds (excludes tool execution pauses) */
   durationMs: number
+  /** Total wall-clock turn duration in milliseconds (from send to complete, including tools) */
+  totalDurationMs?: number
   /** Time to first token in milliseconds (from turn start to first text delta) */
   ttftMs?: number
   /** Output generation speed in tokens per second (1 decimal place) */

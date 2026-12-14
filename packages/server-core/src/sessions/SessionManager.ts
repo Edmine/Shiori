@@ -758,6 +758,8 @@ interface ManagedSession {
   turnStartedAt?: number
   turnFirstTokenAt?: number
   turnLastTokenAt?: number
+  /** Accumulated active text streaming time in ms (excludes >2.5s tool/pause gaps) */
+  turnActiveStreamMs?: number
   turnOutputTokensDelta?: number
   // Incremented each time a new message starts processing.
   // Used to detect if a follow-up message has superseded the current one (stale-request guard).
@@ -7060,6 +7062,7 @@ ${formatted.join('\n\n')}
     managed.turnStartedAt = Date.now()
     managed.turnFirstTokenAt = undefined
     managed.turnLastTokenAt = undefined
+    managed.turnActiveStreamMs = 0
     managed.turnOutputTokensDelta = 0
     managed.processingGeneration++
     managed.turnStartFinalMessageId = this.getLastFinalAssistantMessageId(managed.messages)
@@ -7917,9 +7920,14 @@ ${formatted.join('\n\n')}
         const providerOutput = managed.turnOutputTokensDelta ?? 0
         const isEstimated = providerOutput <= 0
         const outputTokens = isEstimated ? estimateMixedTokens(finalAssistantMsg.content) : providerOutput
-        const genStart = managed.turnFirstTokenAt ?? managed.turnStartedAt
-        const genEnd = managed.turnLastTokenAt && managed.turnLastTokenAt > genStart ? managed.turnLastTokenAt : nowComplete
-        const durationMs = Math.max(100, genEnd - genStart)
+        const totalDurationMs = Math.max(100, nowComplete - managed.turnStartedAt)
+        // Use active streaming time when available so multi-step tool executions don't drag down tok/s
+        const activeMs = managed.turnActiveStreamMs ?? 0
+        const fallbackGenMs =
+          managed.turnFirstTokenAt !== undefined
+            ? Math.max(100, (managed.turnLastTokenAt ?? nowComplete) - managed.turnFirstTokenAt)
+            : totalDurationMs
+        const durationMs = Math.max(120, activeMs > 0 ? activeMs : fallbackGenMs)
         const ttftMs =
           managed.turnFirstTokenAt !== undefined && managed.turnFirstTokenAt >= managed.turnStartedAt
             ? managed.turnFirstTokenAt - managed.turnStartedAt
@@ -7929,6 +7937,7 @@ ${formatted.join('\n\n')}
           finalGenerationMetrics = {
             outputTokens,
             durationMs,
+            totalDurationMs,
             ...(ttftMs !== undefined ? { ttftMs } : {}),
             tokensPerSecond,
             ...(isEstimated ? { isEstimated: true } : {}),
@@ -9053,6 +9062,11 @@ ${formatted.join('\n\n')}
         const nowDelta = Date.now()
         if (managed.turnFirstTokenAt === undefined) {
           managed.turnFirstTokenAt = nowDelta
+          managed.turnActiveStreamMs = 120
+        } else if (managed.turnLastTokenAt !== undefined) {
+          const gap = nowDelta - managed.turnLastTokenAt
+          // Only accumulate active streaming gaps (<= 2.5s); longer gaps are tool calls / thinking pauses
+          managed.turnActiveStreamMs = (managed.turnActiveStreamMs ?? 0) + (gap <= 2500 ? gap : 120)
         }
         managed.turnLastTokenAt = nowDelta
         managed.streamingText += event.text

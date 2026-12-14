@@ -10,6 +10,7 @@
 import * as React from 'react'
 import {
   Eraser,
+  FolderSync,
   Plus,
   Send,
   Square,
@@ -342,6 +343,25 @@ export function IntegratedTerminalPanel({
     return parts[parts.length - 1] || dir
   }, [activeTab?.cwd, cwd])
 
+  const dirMismatch = Boolean(
+    cwd &&
+      activeTab &&
+      activeTab.cwd.replace(/[\\/]+$/, '').toLowerCase() !== cwd.replace(/[\\/]+$/, '').toLowerCase(),
+  )
+
+  const handleSyncCwd = async () => {
+    if (!activeId || !cwd) return
+    const escaped = cwd.replace(/"/g, '\\"')
+    await handleSendCommand(`cd "${escaped}"`)
+    setTabs((prev) =>
+      prev.map((t) =>
+        t.id === activeId
+          ? { ...t, cwd, title: `${t.shell} · ${cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cwd}` }
+          : t,
+      ),
+    )
+  }
+
   return (
     <section
       aria-label="内置终端"
@@ -416,6 +436,17 @@ export function IntegratedTerminalPanel({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {dirMismatch && (
+            <button
+              type="button"
+              onClick={() => void handleSyncCwd()}
+              title={`切换终端目录到当前会话：${cwd}`}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 text-[11px] font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer"
+            >
+              <FolderSync className="size-3" />
+              <span>切到当前目录</span>
+            </button>
+          )}
           {onSendToChat && activeTab && (
             <button
               type="button"

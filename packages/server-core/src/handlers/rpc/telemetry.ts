@@ -408,8 +408,8 @@ export function aggregateSessionsTelemetry(
   })
 
   const topSessions = sessionRows
-    .sort((a, b) => (b.costUsd !== a.costUsd ? b.costUsd - a.costUsd : b.totalTokens - a.totalTokens))
-    .slice(0, 10)
+    .sort((a, b) => (b.totalTokens !== a.totalTokens ? b.totalTokens - a.totalTokens : b.costUsd - a.costUsd))
+    .slice(0, 12)
 
   return {
     sessionCount: sessions.filter((s) => !s.hidden).length,

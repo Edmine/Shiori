@@ -95,6 +95,9 @@ export function ResponseFooter({
         <span className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-tertiary select-none hover:text-foreground transition-colors">
           <Zap className="size-3 text-accent/80" aria-hidden="true" />
           <span>{generationMetrics.isEstimated ? '~' : ''}{generationMetrics.tokensPerSecond.toFixed(1)} tok/s</span>
+          {generationMetrics.ttftMs !== undefined && generationMetrics.ttftMs > 0 && (
+            <span className="opacity-70">· {(generationMetrics.ttftMs / 1000).toFixed(1)}s</span>
+          )}
         </span>
       </TooltipTrigger>
       <TooltipContent>
@@ -104,7 +107,10 @@ export function ResponseFooter({
           {generationMetrics.ttftMs !== undefined && (
             <div>首字延迟：{(generationMetrics.ttftMs / 1000).toFixed(2)}s</div>
           )}
-          <div>生成耗时：{(generationMetrics.durationMs / 1000).toFixed(2)}s</div>
+          <div>纯生成耗时：{(generationMetrics.durationMs / 1000).toFixed(2)}s</div>
+          {generationMetrics.totalDurationMs !== undefined && generationMetrics.totalDurationMs > generationMetrics.durationMs + 500 && (
+            <div>整轮总耗时：{(generationMetrics.totalDurationMs / 1000).toFixed(1)}s（含工具）</div>
+          )}
         </div>
       </TooltipContent>
     </Tooltip>
