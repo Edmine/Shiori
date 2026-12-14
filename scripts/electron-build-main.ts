@@ -186,19 +186,13 @@ async function buildPiAgentServer(): Promise<void> {
     mkdirSync(distDir, { recursive: true });
   }
 
-  // Use --target=node --format=esm because the Pi SDK (@earendil-works/pi-coding-agent)
-  // is ESM-only and pi-agent-server may run under Node/Electron (ELECTRON_RUN_AS_NODE=1)
-  // as well as Bun. --target=bun emits Bun-only import.meta.require (__require).
+  // Delegate to packages/pi-agent-server's canonical `build` script so all build paths
+  // (local dev, macOS/Linux, Windows CI, server:build:subprocess) share one source of truth
+  // including `patch-bundled-node.mjs` (sets PI_BUNDLED_NODE=true for embedded extension loading)
+  // and `photon_rs_bg.wasm` copying.
   const proc = spawn({
-    cmd: [
-      "bun", "build",
-      join(PI_AGENT_SERVER_DIR, "src/index.ts"),
-      "--outfile", PI_AGENT_SERVER_OUTPUT,
-      "--target", "node",
-      "--format", "esm",
-      "--external", "koffi",
-    ],
-    cwd: ROOT_DIR,
+    cmd: ["bun", "run", "build"],
+    cwd: PI_AGENT_SERVER_DIR,
     stdout: "inherit",
     stderr: "inherit",
   });
