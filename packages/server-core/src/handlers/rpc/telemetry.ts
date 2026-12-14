@@ -12,7 +12,9 @@ import type { HandlerDeps } from '../handler-deps'
 import {
   formatLedgerDate,
   loadDailyUsageLedger,
+  scanPiSessionUsage,
   type DailyLedgerBucket,
+  type PiSessionScannedUsage,
 } from '../../services/usage-ledger'
 
 export const HANDLED_CHANNELS = [RPC_CHANNELS.telemetry.GET_SUMMARY] as const
@@ -66,26 +68,53 @@ function computeCacheHitPercent(cacheRead: number, effectiveInput: number): numb
   return Math.round(pct * 10) / 10
 }
 
+function computePricingEstimates(
+  model: string,
+  uncachedInput: number,
+  cacheRead: number,
+  cacheCreate: number,
+  output: number,
+  actualCost: number,
+): { refCostUsd: number; cacheSavingsUsd: number } {
+  const pricing = resolveModelPricing(model)
+  const total = uncachedInput + cacheRead + cacheCreate + output
+  let refCostUsd = 0
+  let cacheSavingsUsd = 0
+
+  if (pricing) {
+    if (actualCost === 0 && total > 0) {
+      refCostUsd =
+        (uncachedInput * pricing.inputPer1M +
+          cacheRead * pricing.cacheReadPer1M +
+          cacheCreate * pricing.cacheWritePer1M +
+          output * pricing.outputPer1M) /
+        1_000_000
+    }
+    if (cacheRead > 0 && (actualCost > 0 || refCostUsd > 0)) {
+      const savedPer1M = Math.max(0, pricing.inputPer1M - pricing.cacheReadPer1M)
+      cacheSavingsUsd = (cacheRead / 1_000_000) * savedPer1M
+    }
+  } else if (actualCost > 0 && cacheRead > 0) {
+    const inferredEffectiveRate = actualCost / Math.max(1, uncachedInput + output * 3 + cacheRead * 0.1)
+    cacheSavingsUsd = cacheRead * inferredEffectiveRate * 0.9
+  }
+
+  return { refCostUsd, cacheSavingsUsd }
+}
+
 /**
  * Pure aggregation function for workspace session token, cost, and cache telemetry.
  *
- * Key invariants:
- * 1. Both Claude and Pi backends include `cacheReadTokens` inside `inputTokens`.
- *    Therefore effective input denominator is `Math.max(input, cacheRead + cacheCreation)` —
- *    never `input + cacheRead`, which double-counted cache reads and halved the hit rate.
- * 2. Sessions with cumulative `billedInputTokens` / `billedCacheReadTokens` use those exact
- *    all-turn totals; legacy sessions gracefully fall back to snapshot `inputTokens` and set
- *    `isSnapshotOnly: true`.
- * 3. `totalTokens` is always consistently `effectiveInput + output`.
- * 4. `estimatedCacheSavingsUsd` is strictly `$0` for free or unknown unbilled models (never
- *    fabricating dollar savings on `$0.00` sessions).
- * 5. Daily 14-day trend prefers the real per-turn `dailyLedger` buckets when available.
+ * When `piScannedBySessionId` provides exact per-API-call records scanned from
+ * `<session>/.pi-sessions/*.jsonl`, those exact multi-step, multi-day, per-model
+ * totals take precedence over `session.jsonl` header snapshots.
  */
 export function aggregateSessionsTelemetry(
   sessions: Session[],
   nowMs = Date.now(),
   days = 14,
   dailyLedger?: Record<string, DailyLedgerBucket>,
+  piScannedBySessionId?: Map<string, PiSessionScannedUsage>,
 ): WorkspaceTelemetrySummary {
   let totalInputTokens = 0
   let totalOutputTokens = 0
@@ -96,38 +125,162 @@ export function aggregateSessionsTelemetry(
   let estimatedReferenceCostUsd = 0
   let estimatedCacheSavingsUsd = 0
 
-  // Denominator only across sessions that have valid input/cache telemetry for accurate weighted hit rate
   let weightedCacheHitNumerator = 0
   let weightedCacheHitDenominator = 0
 
   let hasUnbilledSessions = false
   let hasSnapshotOnlySessions = false
+  let hasExactDailyRecords = false
 
   interface ModelAccum extends ModelTelemetryRow {
     cacheHitNumerator: number
     cacheHitDenominator: number
+    sessionIdSet: Set<string>
   }
   const modelMap = new Map<string, ModelAccum>()
-  const fallbackDailyMap = new Map<string, DailyTelemetryPoint>()
+
+  interface DailyAccum {
+    date: string
+    sessionIdSet: Set<string>
+    totalTokens: number
+    cacheReadTokens: number
+    costUsd: number
+  }
+  const piDailyMap = new Map<string, DailyAccum>()
+  const fallbackDailyMap = new Map<string, DailyAccum>()
   const sessionRows: SessionTelemetryRow[] = []
 
-  // Seed continuous N-day buckets ending today
   const dateKeys: string[] = []
   for (let i = days - 1; i >= 0; i -= 1) {
     const dayTs = nowMs - i * 86_400_000
     const key = formatLedgerDate(dayTs)
     dateKeys.push(key)
-    fallbackDailyMap.set(key, {
-      date: key,
-      sessions: 0,
-      totalTokens: 0,
-      cacheReadTokens: 0,
-      costUsd: 0,
-    })
+    piDailyMap.set(key, { date: key, sessionIdSet: new Set(), totalTokens: 0, cacheReadTokens: 0, costUsd: 0 })
+    fallbackDailyMap.set(key, { date: key, sessionIdSet: new Set(), totalTokens: 0, cacheReadTokens: 0, costUsd: 0 })
   }
+
+  const addToModel = (
+    model: string,
+    sessionId: string,
+    effectiveInput: number,
+    output: number,
+    cacheRead: number,
+    cacheCreate: number,
+    actualCost: number,
+    refCost: number,
+  ) => {
+    const mRow = modelMap.get(model) ?? {
+      model,
+      sessions: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      totalTokens: 0,
+      cacheHitPercent: null,
+      costUsd: 0,
+      estimatedReferenceCostUsd: 0,
+      cacheHitNumerator: 0,
+      cacheHitDenominator: 0,
+      sessionIdSet: new Set<string>(),
+    }
+    mRow.sessionIdSet.add(sessionId)
+    mRow.sessions = mRow.sessionIdSet.size
+    mRow.inputTokens += effectiveInput
+    mRow.outputTokens += output
+    mRow.cacheReadTokens += cacheRead
+    mRow.cacheCreationTokens += cacheCreate
+    mRow.totalTokens += effectiveInput + output
+    mRow.costUsd += actualCost
+    mRow.estimatedReferenceCostUsd += refCost
+    if (cacheRead > 0 && effectiveInput > 0) {
+      mRow.cacheHitNumerator += cacheRead
+      mRow.cacheHitDenominator += effectiveInput
+    }
+    modelMap.set(model, mRow)
+  }
+
+  const piScannedSessionIds = new Set<string>()
 
   for (const s of sessions) {
     if (s.hidden) continue
+    const piScanned = piScannedBySessionId?.get(s.id)
+
+    if (piScanned && piScanned.callCount > 0) {
+      piScannedSessionIds.add(s.id)
+      hasExactDailyRecords = true
+
+      const effectiveInput = piScanned.effectiveInputTokens
+      const output = piScanned.outputTokens
+      const cacheRead = piScanned.cacheReadTokens
+      const cacheCreate = piScanned.cacheCreationTokens
+      const sessionTotal = effectiveInput + output
+      const actualCost = Math.max(piScanned.costUsd, s.tokenUsage?.costUsd ?? 0)
+
+      if (sessionTotal > 0 && actualCost === 0) hasUnbilledSessions = true
+
+      totalInputTokens += effectiveInput
+      totalOutputTokens += output
+      totalCacheReadTokens += cacheRead
+      totalCacheCreationTokens += cacheCreate
+      totalTokens += sessionTotal
+      totalCostUsd += actualCost
+
+      if (cacheRead > 0 && effectiveInput > 0) {
+        weightedCacheHitNumerator += cacheRead
+        weightedCacheHitDenominator += effectiveInput
+      }
+
+      // Attribute each API call accurately to its own model and calendar date
+      for (const rec of piScanned.records) {
+        const { refCostUsd, cacheSavingsUsd } = computePricingEstimates(
+          rec.model,
+          rec.uncachedInput,
+          rec.cacheRead,
+          rec.cacheWrite,
+          rec.output,
+          rec.costUsd,
+        )
+        estimatedReferenceCostUsd += refCostUsd
+        estimatedCacheSavingsUsd += cacheSavingsUsd
+
+        addToModel(
+          rec.model,
+          s.id,
+          rec.effectiveInput,
+          rec.output,
+          rec.cacheRead,
+          rec.cacheWrite,
+          rec.costUsd,
+          refCostUsd,
+        )
+
+        const dBucket = piDailyMap.get(rec.date)
+        if (dBucket) {
+          dBucket.sessionIdSet.add(s.id)
+          dBucket.totalTokens += rec.effectiveInput + rec.output
+          dBucket.cacheReadTokens += rec.cacheRead
+          dBucket.costUsd += rec.costUsd
+        }
+      }
+
+      sessionRows.push({
+        id: s.id,
+        name: s.name || s.preview?.slice(0, 48) || 'Untitled Session',
+        model: s.model || piScanned.records[piScanned.records.length - 1]?.model || 'default',
+        inputTokens: effectiveInput,
+        outputTokens: output,
+        cacheReadTokens: cacheRead,
+        totalTokens: sessionTotal,
+        cacheHitPercent: computeCacheHitPercent(cacheRead, effectiveInput),
+        costUsd: actualCost,
+        isSnapshotOnly: false,
+        lastMessageAt: s.lastMessageAt || s.createdAt || nowMs,
+      })
+      continue
+    }
+
+    // Non-Pi session (e.g. Claude SDK or empty session): use billed* counters or snapshot fallback
     const u = s.tokenUsage
     const hasBilledCounters = typeof u?.billedInputTokens === 'number' && u.billedInputTokens > 0
 
@@ -142,7 +295,6 @@ export function aggregateSessionsTelemetry(
     )
     const output = Math.max(0, u?.outputTokens ?? 0)
 
-    // Effective total input guarantees denominator >= cacheRead + cacheCreate without double-counting
     const effectiveInput = Math.max(rawInput, cacheRead + cacheCreate)
     const uncachedInput = Math.max(0, effectiveInput - cacheRead - cacheCreate)
     const sessionTotal = effectiveInput + output
@@ -153,29 +305,14 @@ export function aggregateSessionsTelemetry(
     if (isSnapshotOnly) hasSnapshotOnlySessions = true
     if (sessionTotal > 0 && actualCost === 0) hasUnbilledSessions = true
 
-    const pricing = resolveModelPricing(model)
-    let sessionRefCost = 0
-    let sessionCacheSavings = 0
-
-    if (pricing) {
-      if (actualCost === 0 && sessionTotal > 0) {
-        sessionRefCost =
-          (uncachedInput * pricing.inputPer1M +
-            cacheRead * pricing.cacheReadPer1M +
-            cacheCreate * pricing.cacheWritePer1M +
-            output * pricing.outputPer1M) /
-          1_000_000
-      }
-      // Only compute dollar savings if either actually billed OR matched to paid reference pricing
-      if (cacheRead > 0 && (actualCost > 0 || sessionRefCost > 0)) {
-        const savedPer1M = Math.max(0, pricing.inputPer1M - pricing.cacheReadPer1M)
-        sessionCacheSavings = (cacheRead / 1_000_000) * savedPer1M
-      }
-    } else if (actualCost > 0 && cacheRead > 0 && effectiveInput > 0) {
-      // Unknown paid model with real provider costUsd: infer conservative cache savings from actual bill
-      const inferredEffectiveRate = actualCost / Math.max(1, uncachedInput + output * 3 + cacheRead * 0.1)
-      sessionCacheSavings = cacheRead * inferredEffectiveRate * 0.9
-    }
+    const { refCostUsd, cacheSavingsUsd } = computePricingEstimates(
+      model,
+      uncachedInput,
+      cacheRead,
+      cacheCreate,
+      output,
+      actualCost,
+    )
 
     totalInputTokens += effectiveInput
     totalOutputTokens += output
@@ -183,49 +320,21 @@ export function aggregateSessionsTelemetry(
     totalCacheCreationTokens += cacheCreate
     totalTokens += sessionTotal
     totalCostUsd += actualCost
-    estimatedReferenceCostUsd += sessionRefCost
-    estimatedCacheSavingsUsd += sessionCacheSavings
+    estimatedReferenceCostUsd += refCostUsd
+    estimatedCacheSavingsUsd += cacheSavingsUsd
 
     if (cacheRead > 0 && effectiveInput > 0) {
       weightedCacheHitNumerator += cacheRead
       weightedCacheHitDenominator += effectiveInput
     }
 
-    // Model breakdown
-    const mRow = modelMap.get(model) ?? {
-      model,
-      sessions: 0,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-      totalTokens: 0,
-      cacheHitPercent: null,
-      costUsd: 0,
-      estimatedReferenceCostUsd: 0,
-      cacheHitNumerator: 0,
-      cacheHitDenominator: 0,
-    }
-    mRow.sessions += 1
-    mRow.inputTokens += effectiveInput
-    mRow.outputTokens += output
-    mRow.cacheReadTokens += cacheRead
-    mRow.cacheCreationTokens += cacheCreate
-    mRow.totalTokens += sessionTotal
-    mRow.costUsd += actualCost
-    mRow.estimatedReferenceCostUsd += sessionRefCost
-    if (cacheRead > 0 && effectiveInput > 0) {
-      mRow.cacheHitNumerator += cacheRead
-      mRow.cacheHitDenominator += effectiveInput
-    }
-    modelMap.set(model, mRow)
+    addToModel(model, s.id, effectiveInput, output, cacheRead, cacheCreate, actualCost, refCostUsd)
 
-    // Fallback daily trend bucket (used only for days without real ledger records)
     const ts = s.lastMessageAt || s.createdAt || nowMs
     const dayKey = formatLedgerDate(ts)
     const dRow = fallbackDailyMap.get(dayKey)
     if (dRow && sessionTotal > 0) {
-      dRow.sessions += 1
+      dRow.sessionIdSet.add(s.id)
       dRow.totalTokens += sessionTotal
       dRow.cacheReadTokens += cacheRead
       dRow.costUsd += actualCost
@@ -254,30 +363,48 @@ export function aggregateSessionsTelemetry(
   )
 
   const byModel: ModelTelemetryRow[] = Array.from(modelMap.values())
-    .map(({ cacheHitNumerator, cacheHitDenominator, ...rest }) => ({
+    .map(({ cacheHitNumerator, cacheHitDenominator, sessionIdSet: _set, ...rest }) => ({
       ...rest,
       cacheHitPercent: computeCacheHitPercent(cacheHitNumerator, cacheHitDenominator),
     }))
     .sort((a, b) => b.totalTokens - a.totalTokens)
 
-  // Prefer real per-day incremental ledger buckets whenever present for a date
+  // Combine exact Pi daily records with non-Pi daily ledger / fallback without double-counting
   const ledgerHasAny = Boolean(dailyLedger && Object.keys(dailyLedger).length > 0)
   const daily: DailyTelemetryPoint[] = dateKeys.map((dateKey) => {
+    const piDay = piDailyMap.get(dateKey)!
     const ledgerEntry = dailyLedger?.[dateKey]
+    const fallbackDay = fallbackDailyMap.get(dateKey)!
+
+    let extraTokens = 0
+    let extraCacheRead = 0
+    let extraCost = 0
+    const mergedSessions = new Set<string>(piDay.sessionIdSet)
+
+    // Only pull ledgerEntry if it contains sessions NOT already counted via exact Pi transcript scan
     if (ledgerEntry) {
-      const effectiveLedgerInput = Math.max(
-        ledgerEntry.inputTokens,
-        ledgerEntry.cacheReadTokens + ledgerEntry.cacheCreationTokens,
-      )
-      return {
-        date: dateKey,
-        sessions: ledgerEntry.sessionIds.length,
-        totalTokens: effectiveLedgerInput + ledgerEntry.outputTokens,
-        cacheReadTokens: ledgerEntry.cacheReadTokens,
-        costUsd: ledgerEntry.costUsd,
+      const hasNonPiInLedger = ledgerEntry.sessionIds.some((id) => !piScannedSessionIds.has(id))
+      if (hasNonPiInLedger && piDay.totalTokens === 0) {
+        const effIn = Math.max(ledgerEntry.inputTokens, ledgerEntry.cacheReadTokens + ledgerEntry.cacheCreationTokens)
+        extraTokens = effIn + ledgerEntry.outputTokens
+        extraCacheRead = ledgerEntry.cacheReadTokens
+        extraCost = ledgerEntry.costUsd
+        for (const id of ledgerEntry.sessionIds) mergedSessions.add(id)
       }
+    } else if (fallbackDay.totalTokens > 0) {
+      extraTokens = fallbackDay.totalTokens
+      extraCacheRead = fallbackDay.cacheReadTokens
+      extraCost = fallbackDay.costUsd
+      for (const id of fallbackDay.sessionIdSet) mergedSessions.add(id)
     }
-    return fallbackDailyMap.get(dateKey)!
+
+    return {
+      date: dateKey,
+      sessions: mergedSessions.size,
+      totalTokens: piDay.totalTokens + extraTokens,
+      cacheReadTokens: piDay.cacheReadTokens + extraCacheRead,
+      costUsd: piDay.costUsd + extraCost,
+    }
   })
 
   const topSessions = sessionRows
@@ -295,7 +422,7 @@ export function aggregateSessionsTelemetry(
     estimatedReferenceCostUsd,
     hasUnbilledSessions,
     hasSnapshotOnlySessions,
-    usesDailyLedger: ledgerHasAny,
+    usesDailyLedger: hasExactDailyRecords || ledgerHasAny,
     cacheHitPercent,
     estimatedCacheSavingsUsd,
     byModel,
@@ -317,7 +444,20 @@ export function registerTelemetryHandlers(server: RpcServer, deps: HandlerDeps):
           dailyLedger = await loadDailyUsageLedger(ws.rootPath)
         }
       }
-      return aggregateSessionsTelemetry(sessions, Date.now(), 14, dailyLedger)
+
+      // Scan exact per-API-call Pi transcripts (.pi-sessions/*.jsonl) with mtime caching
+      const piScannedBySessionId = new Map<string, PiSessionScannedUsage>()
+      for (const s of sessions) {
+        if (s.hidden) continue
+        const sessionPath = deps.sessionManager.getSessionPath(s.id)
+        if (!sessionPath) continue
+        const scanned = scanPiSessionUsage(sessionPath, s.model || 'default', s.lastMessageAt || s.createdAt)
+        if (scanned) {
+          piScannedBySessionId.set(s.id, scanned)
+        }
+      }
+
+      return aggregateSessionsTelemetry(sessions, Date.now(), 14, dailyLedger, piScannedBySessionId)
     },
   )
 }

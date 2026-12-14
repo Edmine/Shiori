@@ -1,11 +1,12 @@
 import { describe, expect, it, afterEach } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   formatLedgerDate,
   loadDailyUsageLedger,
   recordDailyUsageDelta,
+  scanPiSessionUsage,
 } from '../usage-ledger'
 
 const tempDirs: string[] = []
@@ -66,5 +67,58 @@ describe('usage-ledger service', () => {
 
     expect(loaded[k2]?.inputTokens).toBe(500)
     expect(loaded[k2]?.sessionIds).toEqual(['sess-a'])
+  })
+
+  it('scans .pi-sessions/*.jsonl for exact multi-call, multi-model, multi-day usage and deduplicates by id', async () => {
+    const sessDir = await mkdtemp(join(tmpdir(), 'shiori-pi-scan-'))
+    tempDirs.push(sessDir)
+    const piDir = join(sessDir, '.pi-sessions')
+    await mkdir(piDir, { recursive: true })
+
+    const lines = [
+      JSON.stringify({
+        type: 'message',
+        id: 'm-1',
+        timestamp: '2026-12-13T10:00:00Z',
+        message: {
+          role: 'assistant',
+          model: 'claude-sonnet-4-5',
+          usage: { input: 5000, cacheRead: 45000, cacheWrite: 1000, output: 800, cost: { total: 0.05 } },
+        },
+      }),
+      // Duplicate entry id in a branched/resumed file must not be double counted
+      JSON.stringify({
+        type: 'message',
+        id: 'm-1',
+        timestamp: '2026-12-13T10:00:00Z',
+        message: {
+          role: 'assistant',
+          model: 'claude-sonnet-4-5',
+          usage: { input: 5000, cacheRead: 45000, cacheWrite: 1000, output: 800, cost: { total: 0.05 } },
+        },
+      }),
+      JSON.stringify({
+        type: 'message',
+        id: 'm-2',
+        timestamp: '2026-12-14T10:00:00Z',
+        message: {
+          role: 'assistant',
+          model: 'devin/gemini-4-neon',
+          usage: { input: 10000, cacheRead: 90000, cacheWrite: 0, output: 1200, cost: { total: 0 } },
+        },
+      }),
+    ]
+    await writeFile(join(piDir, 'main.jsonl'), lines.join('\n') + '\n', 'utf8')
+
+    const scanned = scanPiSessionUsage(sessDir)
+    expect(scanned).not.toBeNull()
+    expect(scanned!.callCount).toBe(2)
+    expect(scanned!.uncachedInputTokens).toBe(15000)
+    expect(scanned!.cacheReadTokens).toBe(135000)
+    expect(scanned!.cacheCreationTokens).toBe(1000)
+    expect(scanned!.effectiveInputTokens).toBe(151000)
+    expect(scanned!.outputTokens).toBe(2000)
+    expect(scanned!.costUsd).toBeCloseTo(0.05, 5)
+    expect(scanned!.records.map((r) => r.model)).toEqual(['claude-sonnet-4-5', 'devin/gemini-4-neon'])
   })
 })
