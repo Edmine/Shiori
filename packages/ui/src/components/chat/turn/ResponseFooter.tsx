@@ -103,13 +103,16 @@ export function ResponseFooter({
       <TooltipContent>
         <div className="space-y-0.5 text-[11px] font-mono tabular-nums">
           <div>速度：{generationMetrics.isEstimated ? '~' : ''}{generationMetrics.tokensPerSecond.toFixed(1)} tok/s</div>
-          <div>输出：{generationMetrics.outputTokens.toLocaleString()} tokens{generationMetrics.isEstimated ? '（估算）' : ''}</div>
+          <div>输出：{generationMetrics.outputTokens.toLocaleString()} tokens{generationMetrics.isEstimated ? '（估算）' : '（含思考/工具参数）'}</div>
           {generationMetrics.ttftMs !== undefined && (
             <div>首字延迟：{(generationMetrics.ttftMs / 1000).toFixed(2)}s</div>
           )}
-          <div>纯生成耗时：{(generationMetrics.durationMs / 1000).toFixed(2)}s</div>
-          {generationMetrics.totalDurationMs !== undefined && generationMetrics.totalDurationMs > generationMetrics.durationMs + 500 && (
-            <div>整轮总耗时：{(generationMetrics.totalDurationMs / 1000).toFixed(1)}s（含工具）</div>
+          <div>模型耗时：{(generationMetrics.durationMs / 1000).toFixed(1)}s</div>
+          {generationMetrics.toolDurationMs !== undefined && generationMetrics.toolDurationMs >= 100 && (
+            <div>工具执行：{(generationMetrics.toolDurationMs / 1000).toFixed(1)}s</div>
+          )}
+          {generationMetrics.totalDurationMs !== undefined && generationMetrics.totalDurationMs > generationMetrics.durationMs + 200 && (
+            <div>整轮总耗时：{(generationMetrics.totalDurationMs / 1000).toFixed(1)}s</div>
           )}
         </div>
       </TooltipContent>

@@ -758,8 +758,10 @@ interface ManagedSession {
   turnStartedAt?: number
   turnFirstTokenAt?: number
   turnLastTokenAt?: number
-  /** Accumulated active text streaming time in ms (excludes >2.5s tool/pause gaps) */
-  turnActiveStreamMs?: number
+  /** Union of local blocking tool execution intervals in ms (excluded from model inference time) */
+  turnToolExecMs?: number
+  turnToolBusySince?: number
+  turnRunningToolIds?: Set<string>
   turnOutputTokensDelta?: number
   // Incremented each time a new message starts processing.
   // Used to detect if a follow-up message has superseded the current one (stale-request guard).
@@ -7062,7 +7064,9 @@ ${formatted.join('\n\n')}
     managed.turnStartedAt = Date.now()
     managed.turnFirstTokenAt = undefined
     managed.turnLastTokenAt = undefined
-    managed.turnActiveStreamMs = 0
+    managed.turnToolExecMs = 0
+    managed.turnToolBusySince = undefined
+    managed.turnRunningToolIds = new Set()
     managed.turnOutputTokensDelta = 0
     managed.processingGeneration++
     managed.turnStartFinalMessageId = this.getLastFinalAssistantMessageId(managed.messages)
@@ -7920,23 +7924,24 @@ ${formatted.join('\n\n')}
         const providerOutput = managed.turnOutputTokensDelta ?? 0
         const isEstimated = providerOutput <= 0
         const outputTokens = isEstimated ? estimateMixedTokens(finalAssistantMsg.content) : providerOutput
-        const totalDurationMs = Math.max(100, nowComplete - managed.turnStartedAt)
-        // Use active streaming time when available so multi-step tool executions don't drag down tok/s
-        const activeMs = managed.turnActiveStreamMs ?? 0
-        const fallbackGenMs =
-          managed.turnFirstTokenAt !== undefined
-            ? Math.max(100, (managed.turnLastTokenAt ?? nowComplete) - managed.turnFirstTokenAt)
-            : totalDurationMs
-        const durationMs = Math.max(120, activeMs > 0 ? activeMs : fallbackGenMs)
+        const totalDurationMs = Math.max(150, nowComplete - managed.turnStartedAt)
+        const toolDurationMs = Math.min(totalDurationMs, Math.max(0, managed.turnToolExecMs ?? 0))
         const ttftMs =
           managed.turnFirstTokenAt !== undefined && managed.turnFirstTokenAt >= managed.turnStartedAt
             ? managed.turnFirstTokenAt - managed.turnStartedAt
             : undefined
-        const tokensPerSecond = Math.round((outputTokens / (durationMs / 1000)) * 10) / 10
+        // Provider outputTokens includes reasoning + tool call arguments + visible text, so the
+        // accurate denominator is total model inference time (wall clock minus local tool execution).
+        // Only when outputTokens is estimated from visible text alone do we use the text streaming span.
+        const modelDurationMs = isEstimated && managed.turnFirstTokenAt !== undefined
+          ? Math.max(200, (managed.turnLastTokenAt ?? nowComplete) - managed.turnFirstTokenAt)
+          : Math.max(200, totalDurationMs - toolDurationMs)
+        const tokensPerSecond = Math.round((outputTokens / (modelDurationMs / 1000)) * 10) / 10
         if (outputTokens > 0 && tokensPerSecond > 0) {
           finalGenerationMetrics = {
             outputTokens,
-            durationMs,
+            durationMs: modelDurationMs,
+            ...(toolDurationMs >= 100 ? { toolDurationMs } : {}),
             totalDurationMs,
             ...(ttftMs !== undefined ? { ttftMs } : {}),
             tokensPerSecond,
@@ -9062,11 +9067,12 @@ ${formatted.join('\n\n')}
         const nowDelta = Date.now()
         if (managed.turnFirstTokenAt === undefined) {
           managed.turnFirstTokenAt = nowDelta
-          managed.turnActiveStreamMs = 120
-        } else if (managed.turnLastTokenAt !== undefined) {
-          const gap = nowDelta - managed.turnLastTokenAt
-          // Only accumulate active streaming gaps (<= 2.5s); longer gaps are tool calls / thinking pauses
-          managed.turnActiveStreamMs = (managed.turnActiveStreamMs ?? 0) + (gap <= 2500 ? gap : 120)
+        }
+        // If model is actively streaming text, any previously tracked tool has finished or moved to background
+        if (managed.turnToolBusySince !== undefined) {
+          managed.turnToolExecMs = (managed.turnToolExecMs ?? 0) + Math.max(0, nowDelta - managed.turnToolBusySince)
+          managed.turnToolBusySince = undefined
+          managed.turnRunningToolIds?.clear()
         }
         managed.turnLastTokenAt = nowDelta
         managed.streamingText += event.text
@@ -9216,6 +9222,13 @@ ${formatted.join('\n\n')}
       }
 
       case 'tool_start': {
+        if (event.toolUseId) {
+          if (!managed.turnRunningToolIds) managed.turnRunningToolIds = new Set()
+          if (managed.turnRunningToolIds.size === 0) {
+            managed.turnToolBusySince = Date.now()
+          }
+          managed.turnRunningToolIds.add(event.toolUseId)
+        }
         this.noteSuggestionUse(managed, { toolName: event.toolName, input: event.input })
         noteLargeResultFileUse(managed.id, event.input)
         // Format tool input paths to relative for better readability
@@ -9348,6 +9361,12 @@ ${formatted.join('\n\n')}
       }
 
       case 'tool_result': {
+        if (event.toolUseId && managed.turnRunningToolIds?.delete(event.toolUseId)) {
+          if (managed.turnRunningToolIds.size === 0 && managed.turnToolBusySince !== undefined) {
+            managed.turnToolExecMs = (managed.turnToolExecMs ?? 0) + Math.max(0, Date.now() - managed.turnToolBusySince)
+            managed.turnToolBusySince = undefined
+          }
+        }
         // toolName comes directly from CraftAgent (resolved via ToolIndex)
         const toolName = event.toolName || 'unknown'
 

@@ -253,10 +253,12 @@ export interface StoredAttachment {
  */
 /** Generation speed and timing metrics recorded for an assistant response turn. */
 export interface MessageGenerationMetrics {
-  /** Output tokens generated in this turn (provider-reported when available) */
+  /** Output tokens generated in this turn (provider-reported when available, includes reasoning & tool call args) */
   outputTokens: number
-  /** Active text streaming duration in milliseconds (excludes tool execution pauses) */
+  /** Active model inference & generation duration in milliseconds (excludes local tool execution) */
   durationMs: number
+  /** Local tool execution wall-clock duration in milliseconds (union of blocking tool intervals) */
+  toolDurationMs?: number
   /** Total wall-clock turn duration in milliseconds (from send to complete, including tools) */
   totalDurationMs?: number
   /** Time to first token in milliseconds (from turn start to first text delta) */
