@@ -255,13 +255,15 @@ export interface StoredAttachment {
 export interface MessageGenerationMetrics {
   /** Output tokens generated in this turn (provider-reported when available, includes reasoning & tool call args) */
   outputTokens: number
-  /** Active model inference & generation duration in milliseconds (excludes local tool execution) */
+  /** Active model decode duration in milliseconds (first output token -> message end across steps; excludes prefill & tools) */
   durationMs: number
+  /** Cumulative prefill / queue wait time across API calls in milliseconds */
+  prefillDurationMs?: number
   /** Local tool execution wall-clock duration in milliseconds (union of blocking tool intervals) */
   toolDurationMs?: number
   /** Total wall-clock turn duration in milliseconds (from send to complete, including tools) */
   totalDurationMs?: number
-  /** Time to first token in milliseconds (from turn start to first text delta) */
+  /** True time to first output token in milliseconds (includes thinking/toolcall/text first delta) */
   ttftMs?: number
   /** Output generation speed in tokens per second (1 decimal place) */
   tokensPerSecond: number
@@ -608,6 +610,12 @@ export interface AgentEventUsage {
   billedCacheReadTokens?: number;
   /** Cumulative cache-creation tokens across all API calls in this turn */
   billedCacheCreationTokens?: number;
+  /** Pure decode duration measured across all API calls in this turn (first output delta -> message end) */
+  decodeDurationMs?: number;
+  /** Cumulative prefill/TTFT wait duration measured across all API calls in this turn */
+  prefillDurationMs?: number;
+  /** First-step time to first output token (thinking/text/toolcall delta) in ms */
+  ttftMs?: number;
   costUsd?: number;
   /** Model's context window size in tokens (from SDK modelUsage) */
   contextWindow?: number;

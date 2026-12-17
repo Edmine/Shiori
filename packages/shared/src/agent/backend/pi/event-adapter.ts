@@ -131,6 +131,13 @@ export class PiEventAdapter extends BaseEventAdapter {
   private turnCacheReadTokens = 0;
   private turnCacheCreationTokens = 0;
   private turnCostUsd = 0;
+  // Per-API-call decode & prefill timing (measured from first thinking/text/toolcall delta to message_end)
+  private turnRequestStartAt: number | null = null;
+  private stepRequestStartAt: number | null = null;
+  private stepFirstDeltaAt: number | null = null;
+  private turnDecodeMs = 0;
+  private turnPrefillMs = 0;
+  private turnTtftMs: number | null = null;
 
   // ============================================================
   // Overflow-recovery state machine
@@ -373,6 +380,13 @@ export class PiEventAdapter extends BaseEventAdapter {
     this.turnCacheReadTokens = 0;
     this.turnCacheCreationTokens = 0;
     this.turnCostUsd = 0;
+    const now = Date.now();
+    this.turnRequestStartAt = now;
+    this.stepRequestStartAt = now;
+    this.stepFirstDeltaAt = null;
+    this.turnDecodeMs = 0;
+    this.turnPrefillMs = 0;
+    this.turnTtftMs = null;
     // A new Craft turn can only start once the previous queue completed (or
     // was force-aborted), so any recovery state left here is stale.
     this.resetRecoveryState();
@@ -482,6 +496,9 @@ export class PiEventAdapter extends BaseEventAdapter {
               ...(this.turnInputTokens > 0 ? { billedInputTokens: this.turnInputTokens } : {}),
               ...(this.turnCacheReadTokens > 0 ? { billedCacheReadTokens: this.turnCacheReadTokens } : {}),
               ...(this.turnCacheCreationTokens > 0 ? { billedCacheCreationTokens: this.turnCacheCreationTokens } : {}),
+              ...(this.turnDecodeMs > 0 ? { decodeDurationMs: this.turnDecodeMs } : {}),
+              ...(this.turnPrefillMs > 0 ? { prefillDurationMs: this.turnPrefillMs } : {}),
+              ...(this.turnTtftMs !== null ? { ttftMs: this.turnTtftMs } : {}),
               costUsd: this.turnCostUsd,
               contextWindow: this.contextWindow,
             },
@@ -516,13 +533,41 @@ export class PiEventAdapter extends BaseEventAdapter {
       // Message events (text streaming)
       // ============================================================
 
-      case 'message_start':
-        // Pi SDK emits message_start for user messages too — skip non-assistant
+      case 'message_start': {
+        // Pi SDK emits message_start for user messages too — track timing only for assistant messages
+        const startMsg = event.message as { role?: string } | undefined;
+        if (startMsg?.role === 'assistant') {
+          if (this.stepRequestStartAt === null) {
+            this.stepRequestStartAt = Date.now();
+          }
+          this.stepFirstDeltaAt = null;
+        }
         break;
+      }
 
       case 'message_update': {
         // Pi SDK emits message_update only for assistant messages (streaming deltas)
         const amEvent: AssistantMessageEvent = event.assistantMessageEvent;
+        // Record first output token across thinking / text / toolcall so prefill is cleanly
+        // separated from decode and thinking time is never misclassified as TTFT.
+        if (
+          this.stepFirstDeltaAt === null &&
+          (amEvent.type === 'text_delta' ||
+            amEvent.type === 'thinking_delta' ||
+            amEvent.type === 'toolcall_delta' ||
+            amEvent.type === 'thinking_start' ||
+            amEvent.type === 'text_start' ||
+            amEvent.type === 'toolcall_start')
+        ) {
+          const now = Date.now();
+          this.stepFirstDeltaAt = now;
+          if (this.stepRequestStartAt !== null) {
+            this.turnPrefillMs += Math.max(0, now - this.stepRequestStartAt);
+            if (this.turnTtftMs === null) {
+              this.turnTtftMs = Math.max(0, now - (this.turnRequestStartAt ?? this.stepRequestStartAt));
+            }
+          }
+        }
         if (amEvent.type === 'text_delta' && amEvent.delta) {
           this.hasStreamedDeltas = true;
           if (!this.messageSubTurnId) {
@@ -623,6 +668,11 @@ export class PiEventAdapter extends BaseEventAdapter {
 
         // Emit usage_update if the assistant message includes token usage
         if (msg.usage && typeof msg.usage.input === 'number') {
+          if (this.stepFirstDeltaAt !== null && (msg.usage.output || 0) > 0) {
+            this.turnDecodeMs += Math.max(20, Date.now() - this.stepFirstDeltaAt);
+          }
+          this.stepFirstDeltaAt = null;
+          this.stepRequestStartAt = null;
           this.lastUsage = msg.usage;
           const stepCacheRead = msg.usage.cacheRead || 0;
           const stepCacheWrite = msg.usage.cacheWrite || 0;
@@ -744,6 +794,9 @@ export class PiEventAdapter extends BaseEventAdapter {
       }
 
       case 'tool_execution_end': {
+        // Mark the end of tool execution as the start of the next model API request's prefill window
+        this.stepRequestStartAt = Date.now();
+        this.stepFirstDeltaAt = null;
         const toolCallId = event.toolCallId;
         const resolvedToolName = this.toolNames.get(toolCallId) || 'tool';
         this.toolNames.delete(toolCallId);

@@ -111,6 +111,13 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
   private cachedContextWindow?: number;
   private contextUsage?: ContextUsageSnapshot;
   private _sdkTools: string[] = [];
+  // Per-API-call decode & prefill timing (first thinking/text/input_json delta -> message_stop)
+  private turnRequestStartAt: number | null = null;
+  private stepRequestStartAt: number | null = null;
+  private stepFirstDeltaAt: number | null = null;
+  private turnDecodeMs = 0;
+  private turnPrefillMs = 0;
+  private turnTtftMs: number | null = null;
 
   private callbacks: ClaudeAdapterCallbacks;
 
@@ -133,6 +140,13 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
     this.lastAssistantUsage = null;
     this.manualCompactionRequested = false;
     this.manualCompactionBoundarySeen = false;
+    const now = Date.now();
+    this.turnRequestStartAt = now;
+    this.stepRequestStartAt = now;
+    this.stepFirstDeltaAt = null;
+    this.turnDecodeMs = 0;
+    this.turnPrefillMs = 0;
+    this.turnTtftMs = null;
   }
 
   // ============================================================
@@ -405,7 +419,37 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
       if (messageId) {
         this.currentTurnId = messageId;
       }
-      if (isSessionAgent) this.refusalStopped = false;
+      if (isSessionAgent) {
+        this.refusalStopped = false;
+        if (this.stepRequestStartAt === null) this.stepRequestStartAt = Date.now();
+        this.stepFirstDeltaAt = null;
+      }
+    }
+
+    if (event.type === 'message_stop' && isSessionAgent) {
+      if (this.stepFirstDeltaAt !== null) {
+        this.turnDecodeMs += Math.max(20, Date.now() - this.stepFirstDeltaAt);
+      }
+      this.stepFirstDeltaAt = null;
+      this.stepRequestStartAt = null;
+    }
+
+    if (
+      isSessionAgent &&
+      this.stepFirstDeltaAt === null &&
+      event.type === 'content_block_delta' &&
+      (event.delta?.type === 'text_delta' ||
+        event.delta?.type === 'thinking_delta' ||
+        event.delta?.type === 'input_json_delta')
+    ) {
+      const now = Date.now();
+      this.stepFirstDeltaAt = now;
+      if (this.stepRequestStartAt !== null) {
+        this.turnPrefillMs += Math.max(0, now - this.stepRequestStartAt);
+        if (this.turnTtftMs === null) {
+          this.turnTtftMs = Math.max(0, now - (this.turnRequestStartAt ?? this.stepRequestStartAt));
+        }
+      }
     }
 
     // message_delta contains the actual stop_reason — emit pending text now
@@ -467,6 +511,11 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
     // Skip replayed messages when resuming
     if ('isReplay' in message && message.isReplay) {
       return;
+    }
+    if (!(message as any).parent_tool_use_id) {
+      // Tool results handed back to Claude mark the start of the next API call's prefill window
+      this.stepRequestStartAt = Date.now();
+      this.stepFirstDeltaAt = null;
     }
 
     // Tool result matching
@@ -626,6 +675,9 @@ export class ClaudeEventAdapter extends BaseEventAdapter {
       outputTokens: msg.usage.output_tokens,
       cacheReadTokens: cacheRead,
       cacheCreationTokens: cacheCreation,
+      ...(this.turnDecodeMs > 0 ? { decodeDurationMs: this.turnDecodeMs } : {}),
+      ...(this.turnPrefillMs > 0 ? { prefillDurationMs: this.turnPrefillMs } : {}),
+      ...(this.turnTtftMs !== null ? { ttftMs: this.turnTtftMs } : {}),
       costUsd: msg.total_cost_usd,
       contextWindow: primaryModelUsage?.contextWindow,
       // `total_cost_usd` and `modelUsage` are running totals for the SDK session (subagents

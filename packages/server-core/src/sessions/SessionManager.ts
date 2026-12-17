@@ -762,6 +762,10 @@ interface ManagedSession {
   turnToolExecMs?: number
   turnToolBusySince?: number
   turnRunningToolIds?: Set<string>
+  /** Adapter-measured pure decode/prefill/TTFT timing across all API calls in this turn */
+  turnDecodeDurationMs?: number
+  turnPrefillDurationMs?: number
+  turnAdapterTtftMs?: number
   turnOutputTokensDelta?: number
   // Incremented each time a new message starts processing.
   // Used to detect if a follow-up message has superseded the current one (stale-request guard).
@@ -7067,6 +7071,9 @@ ${formatted.join('\n\n')}
     managed.turnToolExecMs = 0
     managed.turnToolBusySince = undefined
     managed.turnRunningToolIds = new Set()
+    managed.turnDecodeDurationMs = 0
+    managed.turnPrefillDurationMs = 0
+    managed.turnAdapterTtftMs = undefined
     managed.turnOutputTokensDelta = 0
     managed.processingGeneration++
     managed.turnStartFinalMessageId = this.getLastFinalAssistantMessageId(managed.messages)
@@ -7926,21 +7933,29 @@ ${formatted.join('\n\n')}
         const outputTokens = isEstimated ? estimateMixedTokens(finalAssistantMsg.content) : providerOutput
         const totalDurationMs = Math.max(150, nowComplete - managed.turnStartedAt)
         const toolDurationMs = Math.min(totalDurationMs, Math.max(0, managed.turnToolExecMs ?? 0))
+        const prefillDurationMs = Math.min(totalDurationMs, Math.max(0, managed.turnPrefillDurationMs ?? 0))
+        // Prefer adapter-level TTFT (first thinking/text/toolcall delta) so thinking time is not counted as TTFT
         const ttftMs =
-          managed.turnFirstTokenAt !== undefined && managed.turnFirstTokenAt >= managed.turnStartedAt
-            ? managed.turnFirstTokenAt - managed.turnStartedAt
-            : undefined
-        // Provider outputTokens includes reasoning + tool call arguments + visible text, so the
-        // accurate denominator is total model inference time (wall clock minus local tool execution).
-        // Only when outputTokens is estimated from visible text alone do we use the text streaming span.
-        const modelDurationMs = isEstimated && managed.turnFirstTokenAt !== undefined
-          ? Math.max(200, (managed.turnLastTokenAt ?? nowComplete) - managed.turnFirstTokenAt)
-          : Math.max(200, totalDurationMs - toolDurationMs)
-        const tokensPerSecond = Math.round((outputTokens / (modelDurationMs / 1000)) * 10) / 10
+          managed.turnAdapterTtftMs !== undefined
+            ? managed.turnAdapterTtftMs
+            : managed.turnFirstTokenAt !== undefined && managed.turnFirstTokenAt >= managed.turnStartedAt
+              ? managed.turnFirstTokenAt - managed.turnStartedAt
+              : undefined
+        // Prefer adapter-level pure decode time (first output delta -> message_end summed across steps),
+        // which cleanly excludes both network/context prefill wait AND local tool execution.
+        const adapterDecodeMs = managed.turnDecodeDurationMs ?? 0
+        const decodeDurationMs =
+          adapterDecodeMs >= 50 && !isEstimated
+            ? adapterDecodeMs
+            : isEstimated && managed.turnFirstTokenAt !== undefined
+              ? Math.max(200, (managed.turnLastTokenAt ?? nowComplete) - managed.turnFirstTokenAt)
+              : Math.max(200, totalDurationMs - toolDurationMs)
+        const tokensPerSecond = Math.round((outputTokens / (decodeDurationMs / 1000)) * 10) / 10
         if (outputTokens > 0 && tokensPerSecond > 0) {
           finalGenerationMetrics = {
             outputTokens,
-            durationMs: modelDurationMs,
+            durationMs: decodeDurationMs,
+            ...(prefillDurationMs >= 100 ? { prefillDurationMs } : {}),
             ...(toolDurationMs >= 100 ? { toolDurationMs } : {}),
             totalDurationMs,
             ...(ttftMs !== undefined ? { ttftMs } : {}),
@@ -10001,6 +10016,15 @@ ${formatted.join('\n\n')}
           // outputTokens, costUsd, and billedInput/Cache counters are accumulated across all turns
           const turnDelta = addTurnUsage(managed.tokenUsage, event.usage)
           managed.turnOutputTokensDelta = (managed.turnOutputTokensDelta ?? 0) + turnDelta.outputTokens
+          if (event.usage.decodeDurationMs && event.usage.decodeDurationMs > 0) {
+            managed.turnDecodeDurationMs = (managed.turnDecodeDurationMs ?? 0) + event.usage.decodeDurationMs
+          }
+          if (event.usage.prefillDurationMs && event.usage.prefillDurationMs > 0) {
+            managed.turnPrefillDurationMs = (managed.turnPrefillDurationMs ?? 0) + event.usage.prefillDurationMs
+          }
+          if (managed.turnAdapterTtftMs === undefined && event.usage.ttftMs !== undefined && event.usage.ttftMs >= 0) {
+            managed.turnAdapterTtftMs = event.usage.ttftMs
+          }
           const effectiveTotalInput = managed.tokenUsage.billedInputTokens ?? managed.tokenUsage.inputTokens
           managed.tokenUsage.totalTokens = effectiveTotalInput + managed.tokenUsage.outputTokens
           // Cache tokens reflect current state (for header context display), while billedCache* accumulate
